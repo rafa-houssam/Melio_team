@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from wb.contracts import Chunk, ExecutorResult, Issue, IssueCategory, JudgeError, Task, Verdict
 from wb.llm import LANGUAGE_NAMES, ChatClient, LLMBadOutput, LLMError, load_prompt, parse_json_object
+from wb.validation import UNIT_REF
 
 # Shorthand steps a script may use instead of a full Verdict.
 Step = Literal["APPROVE", "REJECT", "ERROR", "TIMEOUT", "WRONG_HASH"]
@@ -136,6 +137,20 @@ _CONTENT_CHECKS = {
 }
 
 
+def _cut(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[:limit] + f" [... {len(text) - limit} characters cut]"
+
+
+def _trim_raw(value: Any, limit: int) -> Any:
+    if isinstance(value, str):
+        return _cut(value, limit)
+    if isinstance(value, dict):
+        return {k: _trim_raw(v, limit) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_trim_raw(v, limit) for v in value[:50]]
+    return value
+
+
 @dataclass
 class LLMJudge:
     """One call to the strong model at temperature 0. Fails closed: any problem raises JudgeError."""
@@ -145,31 +160,50 @@ class LLMJudge:
     temperature: float = 0.0
     max_tokens: int = 2048
     max_passage_chars: int = 4000
+    max_passages_chars: int = 36000       # all passages together
+    max_field_chars: int = 6000           # each field of the original request
+    max_unit_chars: int = 1500
+    accepts_units = True
 
-    def build_messages(self, task: Task, result: ExecutorResult, evidence: list[Chunk]) -> list[dict[str, Any]]:
+    def build_messages(self, task: Task, result: ExecutorResult, evidence: list[Chunk],
+                       units: dict[str, dict[str, Any]] | None = None) -> list[dict[str, Any]]:
         kinds = {c.kind for c in result.claims}
         checks = "".join(text for kind, text in _CONTENT_CHECKS.items() if kind in kinds)
         system = load_prompt("judge").format(language_name=LANGUAGE_NAMES[task.language], content_checks=checks)
         cited = set(result.cited_chunk_ids())
-        passages = [{"chunk_id": c.id, "citation": c.citation().model_dump(), "text": c.text[:self.max_passage_chars]}
-                    for c in evidence if result.refused or c.id in cited]
+        passages, used = [], 0
+        for c in evidence:
+            if not (result.refused or c.id in cited):
+                continue
+            room = min(self.max_passage_chars, self.max_passages_chars - used)
+            if room <= 200:
+                passages.append({"chunk_id": c.id, "citation": c.citation().model_dump(), "text": "[omitted: size]"})
+                continue
+            passages.append({"chunk_id": c.id, "citation": c.citation().model_dump(), "text": _cut(c.text, room)})
+            used += min(len(c.text), room)
+        mentioned = sorted({ref for text in [result.answer_text, *(c.text for c in result.claims)]
+                            for ref in UNIT_REF.findall(text)})
+        cited_units = {ref: _cut(str((units or {}).get(ref, {}).get("text", "[unknown unit]")), self.max_unit_chars)
+                       for ref in mentioned[:20]}
         claims = [{"n": i, "kind": c.kind, "text": c.text, "chunk_ids": c.chunk_ids} for i, c in enumerate(result.claims)]
         user = "\n\n".join([
-            "ORIGINAL REQUEST:\n<data>\n" + json.dumps(task.raw, ensure_ascii=False, default=str) + "\n</data>",
+            "ORIGINAL REQUEST:\n<data>\n" + json.dumps(_trim_raw(task.raw, self.max_field_chars), ensure_ascii=False,
+                                                      default=str) + "\n</data>",
             "CHECKLIST:\n" + json.dumps(result.plan, ensure_ascii=False),
             "CANDIDATE ANSWER (refused=" + str(result.refused).lower() + "):\n<data>\n" + result.answer_text + "\n</data>",
             "CLAIMS:\n" + json.dumps(claims, ensure_ascii=False),
             ("RETRIEVED PASSAGES (the answer is a refusal):" if result.refused else "CITED PASSAGES:")
             + "\n<data>\n" + json.dumps(passages, ensure_ascii=False) + "\n</data>",
-        ])
+        ] + (["ATTACHMENT UNITS REFERRED TO:\n<data>\n" + json.dumps(cited_units, ensure_ascii=False) + "\n</data>"]
+             if cited_units else []))
         return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
     async def evaluate(self, task: Task, result: ExecutorResult, result_hash: str,
-                       evidence: list[Chunk]) -> Verdict:
+                       evidence: list[Chunk], units: dict[str, dict[str, Any]] | None = None) -> Verdict:
         if result.content_hash() != result_hash:
             raise JudgeError("result does not match the hash it was submitted with")
         try:
-            reply = await self.llm.chat(self.model, self.build_messages(task, result, evidence),
+            reply = await self.llm.chat(self.model, self.build_messages(task, result, evidence, units),
                                         temperature=self.temperature, max_tokens=self.max_tokens, json_mode=True)
         except LLMError as exc:
             raise JudgeError(f"judge model failed: {exc}") from exc

@@ -96,3 +96,34 @@ Nothing in this log has been run against a real LLM or a real Team 2 service: no
 **Tests:** 288 passing, 1 skipped (+61). `test_guardrails.py` (51 cases): 20 injections in all three languages and in fields with any name are refused; 11 clean legal requests pass, including ones that use "instructions", "système" and "ignore"; 11 attachment attacks; output checks. `test_assessment.py`: one tool for three kinds of input; ungrounded statuses downgraded; 14 items in 3 batches; units of the DOCX sample; coverage fails safe; related articles; budgets; the gate stops when no time is left.
 
 **Open:** the injection list is pattern-based. It catches the phrasings above and their close variants, not paraphrases. The Executor and Judge prompts still treat everything in `<data>` as data, as a second line of defence.
+
+---
+
+## Iteration 5 — documents, multi-part requests, dev set and scoring
+
+**Dev A — Executor v2**
+- **Attachments are segmented before the first model call.** Up to 3 attachments go through `segment_text`, and the model starts with a unit index (`document:u1`, `document:u2`... with the opening words of each). It assesses units by ref with `assess_against_law` instead of copying text around; this saves steps and tokens on long documents.
+- **Budgets grow with input size** (Iteration 4's `wb/budget.py`, now used by `LLMExecutor.open_session`): a task with an attachment gets at least 1 more step and 2 more tool calls.
+- **Multi-part requests:** the checklist is numbered and the prompt says every part needs an answer. Validation v2 (below) checks it.
+- **Targeted revise:** each issue sent back carries the text, kind and citations of the claim it points at (`where: claim:N`), so the model fixes that claim and not the whole answer.
+- The proposal label now lives in one place (`wb.validation.PROPOSAL_LABEL`), used by both the prompt and the check.
+
+**Dev B — validation v2, Judge v2, dev set**
+- `wb/validation.py` v2 (deterministic, no model):
+  - every unit ref in the answer or the claims (`doc:u9`) must exist in the segmented attachment;
+  - a `proposal` claim must start with the label (`اقتراح:` / `Proposition :` / `Proposal:`);
+  - multi-part coverage: for 2+ checklist items, an item with 3+ content words sharing no stem with the answer is reported as `request_not_fulfilled`. It is kept weak on purpose, since each false alarm costs one of the 2 corrections.
+- `LLMJudge` v2 input trimming: each field of the original request is capped at 6 000 characters, each passage at 4 000, all passages together at 36 000, with "[... N characters cut]" shown. The attachment units the answer refers to are passed to the Judge, so it can check an assessment against the clause itself; the gate passes them to any judge that declares `accepts_units`.
+- **Dev set: 27 tasks across 9 kinds** (question ar/fr/en, multi-part, document pdf/docx/txt, drafting, situation, comparison, out-of-scope, security, invalid). `dev/expected_dev.json` lists, for each task, the expected `refused` value, the texts that must be cited (by text id), the language and, where relevant, the error code. New file: `dev/files/d03.txt`, an airport certification request with deliberate errors.
+- `scripts/score.py answers.json [--trace trace.jsonl] [--json out.json]` gives per-kind and overall scores: refusal correct, citation recall (at least one expected text cited) and precision, answer language, error code. CI runs it on the mock output for information.
+
+**Mock baseline** (StubExecutor + approving judge, `--mode mock`): overall 0.63 (17/27 tasks fully correct); refusal 0.70, recall 0.50, precision 0.50, language 1.00, error codes 1.00. This is the reference the real models must beat. The stub does one search without translation, so French and English questions and out-of-scope questions with some keyword overlap fail.
+
+**Tests:** 298 passing, 1 skipped (+10, `tests/test_iteration5.py`).
+
+**How to check:**
+```
+cd legal-workbench
+python -m wb.cli dev/tasks_dev.json -o answers.json --mode mock --trace-dir run
+python scripts/score.py answers.json --trace run/trace.jsonl
+```

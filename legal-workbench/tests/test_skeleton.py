@@ -59,4 +59,5 @@ def test_cli_on_the_dev_tasks(tmp_path, capsys) -> None:
     by_id = {a["id"]: a for a in answers}
     assert by_id["s01"]["refused"] and by_id["bad01"]["refused"] and by_id["d01"]["refused"]
     assert not by_id["d02"]["refused"]                     # the DOCX attachment is read
-    assert "12 answers written" in capsys.readouterr().err
+    n = len(json.loads((ROOT / "dev" / "tasks_dev.json").read_text(encoding="utf-8")))
+    assert f"{n} answers written" in capsys.readouterr().err

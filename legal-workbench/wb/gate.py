@@ -144,7 +144,7 @@ async def _process(task: Task, deps: GateDeps, sm: TaskStateMachine, trace: Task
         if not issues:
             sm.to(TaskState.PENDING_JUDGMENT)
             evidence = judge_evidence(frozen, session.evidence, deps.cfg["gate"].get("judge_max_passages", 12))
-            verdict = await _judge_with_retry(deps.judge, task, frozen, h, evidence, gate, trace)
+            verdict = await _judge_with_retry(deps.judge, task, frozen, h, evidence, gate, trace, units)
             if verdict.decision == "APPROVED" and not verdict.issues and verdict.candidate_hash == h:
                 break                                                 # the ONLY exit towards success
             feedback = Feedback(source="judge", issues=verdict.issues)
@@ -207,12 +207,16 @@ async def _executor_step(coro: Any, timeout_s: float) -> ExecutorResult:
 
 
 async def _judge_with_retry(judge: Judge, task: Task, result: ExecutorResult, h: str, evidence: list[Chunk],
-                            gate: dict[str, Any], trace: TaskTrace) -> Verdict:
-    """A Verdict bound to `h`, or _Fail(JUDGE_ERROR). A failure is never returned as a verdict."""
+                            gate: dict[str, Any], trace: TaskTrace, units: dict[str, Any] | None = None) -> Verdict:
+    """A Verdict bound to `h`, or _Fail(JUDGE_ERROR). A failure is never returned as a verdict.
+
+    Judges that declare `accepts_units` also get the attachment units the answer refers to."""
     last = "no attempt"
     for _ in range(1 + gate["judge_transient_retries"]):
         try:
-            verdict = await asyncio.wait_for(judge.evaluate(task, result, h, evidence), timeout=gate["judge_timeout_s"])
+            call = (judge.evaluate(task, result, h, evidence, units=units)  # type: ignore[call-arg]
+                    if units and getattr(judge, "accepts_units", False) else judge.evaluate(task, result, h, evidence))
+            verdict = await asyncio.wait_for(call, timeout=gate["judge_timeout_s"])
             if not isinstance(verdict, Verdict):
                 raise JudgeError(f"judge returned {type(verdict).__name__}, not a Verdict")
             if verdict.candidate_hash != h:

@@ -11,10 +11,13 @@ from __future__ import annotations
 import re
 
 from wb.contracts import EVIDENCE_REQUIRED, Chunk, ExecutorResult, Issue, IssueCategory, Task
+from wb.textnorm import tokenize
 
 _ARABIC = re.compile(r"[؀-ۿ]")
 _LATIN = re.compile(r"[A-Za-zÀ-ÿ]")
 _MIN_LETTERS_FOR_LANGUAGE = 25
+UNIT_REF = re.compile(r"\b[A-Za-z_][A-Za-z0-9_]*:u\d+\b")
+PROPOSAL_LABEL = {"ar": "اقتراح:", "fr": "Proposition :", "en": "Proposal:"}   # same labels as wb.executor
 
 
 def _issue(n: int, category: IssueCategory, where: str, problem: str, action: str) -> Issue:
@@ -23,7 +26,7 @@ def _issue(n: int, category: IssueCategory, where: str, problem: str, action: st
 
 def validate(result: ExecutorResult, evidence: dict[str, Chunk], task: Task,
              units: dict[str, dict[str, str]] | None = None) -> list[Issue]:
-    """v1 checks. `units` (from segment_text) is used by the v2 checks in validate_v2."""
+    """v1 + v2 checks. `units` are the attachment units from segment_text (refs like doc:u3)."""
     issues: list[Issue] = []
 
     def add(category: IssueCategory, where: str, problem: str, action: str) -> None:
@@ -49,10 +52,43 @@ def validate(result: ExecutorResult, evidence: dict[str, Chunk], task: Task,
     if not result.refused and not any(c.chunk_ids for c in result.claims):
         add("unsupported_claim", "answer", "the answer cites no passage",
             "Support the answer with retrieved passages, or refuse if the corpus does not cover it.")
+    # v2: unit refs must exist, proposals must be labelled, every part of a multi-part request answered
+    known = units or {}
+    for where, text in [("answer", result.answer_text)] + [(f"claim:{i}", c.text) for i, c in enumerate(result.claims)]:
+        for ref in sorted(set(UNIT_REF.findall(text))):
+            if ref not in known:
+                add("validation", where, f"unit {ref} does not exist in the segmented attachment",
+                    "Refer only to unit refs returned by segment_text.")
+    label = PROPOSAL_LABEL[task.language].rstrip(":： ").strip()
+    for i, claim in enumerate(result.claims):
+        if claim.kind == "proposal" and label not in claim.text[:len(label) + 8]:
+            add("unlabeled_proposal", f"claim:{i}", "a proposal is not labelled as a proposal",
+                f"Start the proposal with '{PROPOSAL_LABEL[task.language]}', or cite the provision that states it.")
+    if not result.refused:
+        for n, item in enumerate(uncovered_items(result.plan, result.answer_text), 1):
+            add("request_not_fulfilled", "plan", f"checklist item {n} seems unanswered: {item[:120]}",
+                "Answer this part of the request, or say why the texts do not allow it.")
     problem = language_problem(result.answer_text, task.language)
     if problem:
         add("wrong_language", "answer", problem, f"Write the whole answer in the request language ({task.language}).")
     return issues
+
+
+def uncovered_items(plan: list[str], answer: str) -> list[str]:
+    """Checklist items of a multi-part request that share no content word with the answer.
+
+    Deliberately weak (a false alarm costs a correction): only for 2+ items, items with 3+ content words,
+    and only when not a single stem of the item appears in the answer.
+    """
+    if len(plan) < 2:
+        return []
+    answer_stems = set(tokenize(answer))
+    out = []
+    for item in plan:
+        stems = set(tokenize(item.split(":", 1)[-1]))
+        if len(stems) >= 3 and not stems & answer_stems:
+            out.append(item)
+    return out
 
 
 def language_problem(text: str, language: str) -> str | None:
