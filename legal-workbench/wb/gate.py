@@ -36,6 +36,7 @@ from wb.contracts import (
 from wb.guardrails import check_input
 from wb.llm import LLMUnavailable
 from wb.output import result_to_answer
+from wb.rag_client import RAGUnavailable
 from wb.tools import ToolCallLimitExceeded
 
 log = logging.getLogger(__name__)
@@ -128,7 +129,7 @@ async def _process(task: Task, deps: GateDeps, sm: TaskStateMachine, trace: Task
     session = deps.executor.open_session(task)
     trace.session_id = session.session_id
     sm.to(TaskState.PROCESSING)
-    if not budget.can_fit_cycle(deps.deadline):
+    if not budget.can_fit_cycle(deps.deadline, gate.get("min_cycle_s", budget.MIN_CYCLE_S)):
         raise _Fail("TIME_BUDGET", "no time left to start this task")
     candidate = await _executor_step(session.run(), budget.cycle_timeout(deps.cfg, deps.deadline))
     last_feedback: Feedback | None = None
@@ -153,7 +154,7 @@ async def _process(task: Task, deps: GateDeps, sm: TaskStateMachine, trace: Task
 
         if trace.corrections_used >= max_corrections:
             raise _Fail("JUDGE_REJECTION_LIMIT", f"rejected after {max_corrections} corrections")
-        if not budget.can_fit_cycle(deps.deadline):
+        if not budget.can_fit_cycle(deps.deadline, gate.get("min_cycle_s", budget.MIN_CYCLE_S)):
             raise _Fail("TIME_BUDGET", "no time left for another correction")
         sm.to(TaskState.REVISION)
         trace.corrections_used += 1
@@ -199,6 +200,8 @@ async def _executor_step(coro: Any, timeout_s: float) -> ExecutorResult:
         raise _Fail("EXECUTOR_LIMIT", str(exc)) from exc
     except LLMUnavailable as exc:
         raise _Fail("LLM_UNAVAILABLE", str(exc)) from exc
+    except RAGUnavailable as exc:
+        raise _Fail("RAG_UNAVAILABLE", str(exc)) from exc
     except TimeoutError as exc:
         raise _Fail("TIME_BUDGET", "executor cycle timed out") from exc
     except Exception as exc:

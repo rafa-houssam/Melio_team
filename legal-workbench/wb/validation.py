@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 
 from wb.contracts import EVIDENCE_REQUIRED, Chunk, ExecutorResult, Issue, IssueCategory, Task
+from wb.guardrails import output_problems
 from wb.textnorm import tokenize
 
 _ARABIC = re.compile(r"[؀-ۿ]")
@@ -68,6 +69,9 @@ def validate(result: ExecutorResult, evidence: dict[str, Chunk], task: Task,
         for n, item in enumerate(uncovered_items(result.plan, result.answer_text), 1):
             add("request_not_fulfilled", "plan", f"checklist item {n} seems unanswered: {item[:120]}",
                 "Answer this part of the request, or say why the texts do not allow it.")
+    for text_problem in output_problems(result.answer_text + "\n" + "\n".join(c.text for c in result.claims)):
+        add("validation", "answer", text_problem,
+            "Remove it: the answer may contain only legal content and official sources.")
     problem = language_problem(result.answer_text, task.language)
     if problem:
         add("wrong_language", "answer", problem, f"Write the whole answer in the request language ({task.language}).")

@@ -47,4 +47,4 @@ async def test_empty_store_returns_empty() -> None:
 def test_make_rag_client_reads_the_configured_file() -> None:
     client, store = make_rag_client(load_config())
     assert len(store) == 238
-    assert client.store is store
+    assert client.inner.inner.store is store              # cache -> retry -> file client

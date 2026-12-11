@@ -25,6 +25,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("-o", "--output", default="answers.json", help="where to write answers.json")
     parser.add_argument("-v", "--verbose", action="store_true", help="log every task")
     parser.add_argument("--trace-dir", help="where to write trace.jsonl (default: runs/<timestamp>)")
+    parser.add_argument("--resume", action="store_true",
+                        help="reuse finished tasks from <output>.checkpoint.jsonl after an interrupted run")
     parser.add_argument("--mode", choices=["real", "mock"], default="real", help="real models, or offline mock")
     args = parser.parse_args(argv)
 
@@ -44,9 +46,11 @@ def main(argv: list[str] | None = None) -> int:
               file=sys.stderr)
 
     trace_dir = new_run_dir(args.trace_dir)
-    report = asyncio.run(run_all(args.tasks, args.output, deps=deps, cfg=cfg, trace_dir=trace_dir))
+    report = asyncio.run(run_all(args.tasks, args.output, deps=deps, cfg=cfg, trace_dir=trace_dir,
+                                 resume=args.resume))
     summary = ", ".join(f"{k}={v}" for k, v in sorted(report.outcomes.items()))
-    print(f"{len(report.answers)} answers written to {args.output} ({summary})", file=sys.stderr)
+    print(f"{len(report.answers)} answers written to {args.output} ({summary}) in {report.elapsed_s}s"
+          + (f", {report.reused} reused from the checkpoint" if report.reused else ""), file=sys.stderr)
     for problem in report.problems:
         print(f"PROBLEM {problem}", file=sys.stderr)
     return 1 if report.problems else 0

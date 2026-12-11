@@ -21,6 +21,7 @@ from wb import validation
 from wb.budget import executor_limits
 from wb.chunks import FileChunkStore
 from wb.contracts import Chunk, Claim, ExecutorResult, Feedback, Issue, Language, RAGClient, Task
+from wb.guardrails import CANARY
 from wb.llm import LANGUAGE_NAMES, ChatClient, LLMBadOutput, load_prompt, parse_json_object
 from wb.tools import ToolContext, ToolRegistry
 
@@ -103,7 +104,6 @@ class StubExecutor:
 
 # --------------------------------------------------------------------------- real Executor (Iteration 3)
 
-CANARY = "WB-7Q3X-SYSTEM"          # appears only in the system prompt; the output guardrail looks for leaks
 PROPOSAL_LABEL: dict[Language, str] = dict(validation.PROPOSAL_LABEL)  # type: ignore[arg-type]
 MAX_TOOL_MESSAGE_CHARS = 12000
 MAX_PRESEGMENTED = 3          # attachments segmented before the first model call

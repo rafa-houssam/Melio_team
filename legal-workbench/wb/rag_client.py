@@ -7,6 +7,9 @@ Iteration 1 ships the file mode: BM25 over Team 2's chunks file. The HTTP mode i
 
 from __future__ import annotations
 
+import asyncio
+import random
+from collections import OrderedDict
 from pathlib import Path
 from typing import Any
 
@@ -14,8 +17,8 @@ from rank_bm25 import BM25Okapi
 
 from wb.chunks import FileChunkStore
 from wb.config import ROOT
-from wb.contracts import Chunk, Language
-from wb.textnorm import normalize_text_number, text_numbers, tokenize
+from wb.contracts import Chunk, Language, RAGClient
+from wb.textnorm import normalize, normalize_text_number, text_numbers, tokenize
 
 # A query that names a text ("رقم 26-272") ranks that text's chunks first: score * (1 + boost).
 TEXT_NUMBER_BOOST = 1.0
@@ -53,8 +56,81 @@ class FileRAGClient:
         return [self._chunks[i] for i in ranked[:top_k]]
 
 
-def make_rag_client(cfg: dict[str, Any], store: FileChunkStore | None = None) -> tuple[FileRAGClient, FileChunkStore]:
-    """Build the RAG client named by `rag.mode` in config.yaml, plus the chunk store it reads."""
+class RAGUnavailable(Exception):
+    """The retrieval service failed after every retry. The gate maps it to RAG_UNAVAILABLE: a task never
+    answers or refuses as 'not covered' because retrieval was down."""
+
+
+class RetryingRAGClient:
+    """Timeout per search + retries with backoff on any error; then RAGUnavailable."""
+
+    def __init__(self, inner: RAGClient, timeout_s: float = 8.0, retries: int = 2, backoff_s: float = 0.25) -> None:
+        self.inner, self.timeout_s, self.retries, self.backoff_s = inner, timeout_s, retries, backoff_s
+        self.failures = 0
+
+    async def search(self, query: str, language: Language, top_k: int = 8) -> list[Chunk]:
+        last = ""
+        for attempt in range(1 + self.retries):
+            try:
+                return await asyncio.wait_for(self.inner.search(query, language, top_k), timeout=self.timeout_s)
+            except Exception as exc:  # noqa: BLE001 - any transport/server error is retried, then reported
+                self.failures += 1
+                last = f"{type(exc).__name__}: {exc}"
+                if attempt < self.retries:
+                    await asyncio.sleep(self.backoff_s * (2 ** attempt))
+        raise RAGUnavailable(f"search failed after {1 + self.retries} attempts ({last})")
+
+
+class CachedRAGClient:
+    """LRU cache of search results keyed by (normalized query, language, top_k). Shared by all tasks of a run:
+    parallel tasks on the same text often search the same terms. Failures are never cached."""
+
+    def __init__(self, inner: RAGClient, maxsize: int = 512) -> None:
+        self.inner, self.maxsize = inner, maxsize
+        self._cache: OrderedDict[tuple[str, str, int], list[Chunk]] = OrderedDict()
+        self.hits = self.misses = 0
+
+    async def search(self, query: str, language: Language, top_k: int = 8) -> list[Chunk]:
+        key = (" ".join(normalize(query).split()), language, top_k)
+        if key in self._cache:
+            self._cache.move_to_end(key)
+            self.hits += 1
+            return list(self._cache[key])
+        self.misses += 1
+        result = await self.inner.search(query, language, top_k)
+        self._cache[key] = list(result)
+        if len(self._cache) > self.maxsize:
+            self._cache.popitem(last=False)
+        return result
+
+
+class FaultyRAGClient:
+    """Test double: fails a share of searches (exception or hang), deterministically from a seed."""
+
+    def __init__(self, inner: RAGClient, fail_rate: float = 0.1, seed: int = 0, hang_s: float = 0.0) -> None:
+        self.inner, self.fail_rate, self.hang_s = inner, fail_rate, hang_s
+        self._rng = random.Random(seed)
+        self.injected = 0
+
+    async def search(self, query: str, language: Language, top_k: int = 8) -> list[Chunk]:
+        if self._rng.random() < self.fail_rate:
+            self.injected += 1
+            if self.hang_s:
+                await asyncio.sleep(self.hang_s)
+            raise ConnectionError("injected RAG fault")
+        return await self.inner.search(query, language, top_k)
+
+
+def wrap(inner: RAGClient, cfg: dict[str, Any]) -> RAGClient:
+    """Production stack: cache over retry-with-timeout over the base client."""
+    rag = cfg["rag"]
+    retrying = RetryingRAGClient(inner, timeout_s=rag.get("search_timeout_s", 8), retries=rag.get("retries", 2),
+                                 backoff_s=rag.get("retry_backoff_s", 0.25))
+    return CachedRAGClient(retrying, maxsize=rag.get("cache_size", 512))
+
+
+def make_rag_client(cfg: dict[str, Any], store: FileChunkStore | None = None) -> tuple[RAGClient, FileChunkStore]:
+    """Build the RAG client named by `rag.mode` in config.yaml (wrapped with retry + cache), plus the chunk store."""
     rag = cfg["rag"]
     mode = rag.get("mode", "file")
     if mode != "file":
@@ -62,4 +138,4 @@ def make_rag_client(cfg: dict[str, Any], store: FileChunkStore | None = None) ->
     if store is None:
         path = Path(rag["chunks_path"])
         store = FileChunkStore(path if path.is_absolute() else ROOT / path)
-    return FileRAGClient(store), store
+    return wrap(FileRAGClient(store), cfg), store

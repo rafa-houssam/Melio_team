@@ -21,7 +21,8 @@ gate:
   cycle_timeout_s: 240                # one generate/revise + validate + judge cycle
   judge_timeout_s: 60
   judge_transient_retries: 1
-  judge_max_passages: 12             # passages shown to the Judge for a refusal
+  judge_max_passages: 12
+  min_cycle_s: 20                     # do not start an Executor cycle with less time left than this             # passages shown to the Judge for a refusal
 
 runner:
   concurrency: 8
@@ -33,6 +34,9 @@ rag:
   chunks_path: data/chunks_ar.jsonl
   http_base_url_env: RAG_BASE_URL
   search_timeout_s: 8
+  retries: 2                          # per search, with backoff; then RAG_UNAVAILABLE
+  retry_backoff_s: 0.25
+  cache_size: 512                     # LRU entries, shared by all tasks of a run
   top_k: 8
 
 input:

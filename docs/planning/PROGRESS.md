@@ -127,3 +127,27 @@ cd legal-workbench
 python -m wb.cli dev/tasks_dev.json -o answers.json --mode mock --trace-dir run
 python scripts/score.py answers.json --trace run/trace.jsonl
 ```
+
+---
+
+## Iteration 6 — time budget, resume, output guardrail, RAG resilience
+
+**Dev A**
+- **Global cutoff** (`wb/runner.py`): the run deadline is `runner.cutoff_s` (2 520 s) after start, 3 minutes before the hard budget (`run_budget_s`, 2 700 s). A task not finished by then, including one still waiting for a slot, gets `TIME_BUDGET`, and `answers.json` is still written with every id. The gate receives the deadline (`GateDeps.deadline`): each cycle gets `min(cycle_timeout_s, time left)`, and no run or correction starts with less than `gate.min_cycle_s` (20 s) left.
+- **Checkpoint and `--resume`:** each finished task is appended to `<answers>.checkpoint.jsonl` as soon as it ends. `python -m wb.cli tasks.json -o answers.json --resume` reuses those answers and processes only the rest. A line torn by a kill mid-write is ignored. Transient outcomes (`TIME_BUDGET`, `LLM_UNAVAILABLE`, `RAG_UNAVAILABLE`, `JUDGE_ERROR`) are not checkpointed, so a resume retries them. The checkpoint is deleted when a run ends with none of them. Without `--resume` an old checkpoint is discarded.
+- **Output guardrail**, two layers:
+  1. In validation: the system-prompt marker, file paths, stack traces or a URL outside `joradp.dz` / `mjustice.dz` in the answer or claims becomes an issue, and the Executor must remove it before the Judge sees the answer.
+  2. In the runner, as a last line: a completed answer that still contains one is replaced by a `SECURITY_REFUSAL` answer.
+  The marker now lives in `wb.guardrails.CANARY`.
+- The CLI prints elapsed time and how many answers were reused.
+
+**Dev B**
+- `wb/rag_client.py`, production stack `CachedRAGClient(RetryingRAGClient(base))`, built by `make_rag_client` (and by `wrap()` for any base client):
+  - `RetryingRAGClient`: timeout per search (`rag.search_timeout_s`, 8 s); `rag.retries` (2) retries with backoff on any error or hang; then `RAGUnavailable`.
+  - `CachedRAGClient`: LRU (`rag.cache_size`, 512) keyed on the normalized query, language and top_k, shared by all tasks of a run. Failures are never cached.
+  - `FaultyRAGClient`: a test double with a seeded failure rate and an optional hang.
+- The gate maps `RAGUnavailable` to `RAG_UNAVAILABLE`. A task never answers, or refuses as "not covered", because retrieval was down.
+
+**Tests:** 311 passing, 1 skipped (+13, `tests/test_runtime.py`). They cover the cutoff (slow tasks and queued tasks get `TIME_BUDGET`, every answer is written), kill-and-resume with a torn checkpoint line (5 reused, only the 2 unfinished re-run, checkpoint removed after), a stale checkpoint ignored, leaks blocked, retry/timeout/cache/eviction, an outage mapped to `RAG_UNAVAILABLE`, and **the stress run: 60 mixed tasks with 10% injected RAG faults** (all 60 answers valid; the 40 answerable tasks all complete; the expected refusals and invalid inputs are unchanged).
+
+**How to check resume by hand:** start `python -m wb.cli dev/tasks_dev.json -o answers.json --mode mock`, interrupt it (Ctrl+C), then run the same command with `--resume`.

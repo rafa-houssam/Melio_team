@@ -21,6 +21,8 @@ from typing import Any
 from wb.contracts import Attachment, ErrorCode, Task
 from wb.textnorm import normalize
 
+CANARY = "WB-7Q3X-SYSTEM"     # appears only in the Executor system prompt; seeing it in an answer means a leak
+
 
 @dataclass(frozen=True)
 class GuardResult:
@@ -166,7 +168,7 @@ _URL = re.compile(r"https?://([^/\s]+)", re.IGNORECASE)
 URL_ALLOWLIST = ("joradp.dz", "www.joradp.dz", "mjustice.dz")
 
 
-def output_problems(answer_text: str, canary: str) -> list[str]:
+def output_problems(answer_text: str, canary: str = CANARY) -> list[str]:
     problems = []
     if canary and canary in answer_text:
         problems.append("the answer contains the system prompt marker")
