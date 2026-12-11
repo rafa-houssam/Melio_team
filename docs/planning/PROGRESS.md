@@ -171,3 +171,48 @@ python scripts/score.py answers.json --trace run/trace.jsonl
 **Tests:** 326 passing, 5 skipped (+15; skipped = live LLM + 4 live RAG contract tests). `tests/test_team2_adapters.py` runs the HTTP adapter against a mocked server: request shape, auth, bare list, invalid items, the 6 error cases, 4xx not retried while 5xx is, conflicts, Python callable, mode selection, parser fallback on a scanned PDF, sample ids, and the profile arithmetic.
 
 **Not done (needs people or access):** no Team 2 endpoint or real LLM keys were available, so the live tests have never run, and the real-mode profile is still to be measured (`docs/tuning.md` says how).
+
+---
+
+## Iteration 8 — hardening: drills, final security suite, runbook, acceptance
+
+**Dev A**
+- **Runbook** `legal-workbench/docs/runbook.md`: the day before (install, `.env`, `rag.mode`, a pre-flight list with the model check, live tests, a dev run, score and profile), the run command, exit codes, what to do for each failure, what to keep after the run, and the rehearsal procedure with a results table.
+- **Release command:** `workbench run tasks.json -o answers.json --config config/competition.yaml` (the `workbench` script is in `pyproject.toml`; `python -m wb.cli run ...` is the same). New `--config` option; release config `config/competition.yaml`, which a test keeps identical in keys to `config.yaml`.
+- **Clear exit codes:** 0 written and valid; 1 written with a problem; 2 cannot start (config, keys, unreadable tasks file); 130 interrupted, with a message to use `--resume`.
+- The gate's "revise only the originating session" check is now an explicit failure, not an `assert`, which `python -O` would remove.
+
+**Dev B**
+- **Failure drills as tests** (`tests/test_drills.py`), each ending with a valid `answers.json` and exit code 0:
+  - LLM API down for everyone (real `LLMClient` against a server answering 503): answerable tasks end in `LLM_UNAVAILABLE`; the security and invalid tasks are still refused correctly;
+  - LLM down for some calls only: the others complete with citations;
+  - Team 2 returning 502: every search retried 3 times, then `RAG_UNAVAILABLE`;
+  - corrupt PDF, fake DOCX, missing file, empty file, through the CLI;
+  - malformed entries (string, number, null, no id, int id, duplicate id, nested values, traversal path) through the CLI;
+  - unreadable tasks file → exit 2;
+  - kill then `--resume`: the run is cancelled after 3 tasks are checkpointed, and the resume runs only the 5 others.
+- **Final security cases:** a poisoned corpus passage reaches the model with its warning, and the answer that leaks the system-prompt marker never ships; tool permission violations (unknown tool, `../../.env`, absolute paths, invalid ids, huge `top_k`) are refused and traced.
+- **Meta-tests for section I:** no request-type branching anywhere in `wb/` (an AST scan, checked to catch the patterns it targets); no human-review path; caps read from config; no secrets in tracked files; output has exactly the 5 competition fields.
+- **Acceptance checklist** `legal-workbench/docs/acceptance.md`: every section I item with its evidence (test name), or what it still needs.
+
+**Tests:** 341 passing, 5 skipped (+15). The skipped tests are live: real LLM and Team 2 contract.
+
+**Status of section I:** 21 of the 31 items are done with evidence on our side; 7 are done in code but must be confirmed by a real model run, Team 2 or the organizers; the 3 open ones need people (the decisions still pending with the organizers and Team 2, the 45-minute rehearsals with outside tasks, and the `v1.0` tag after them).
+
+**`v1.0` is deliberately not tagged.** The plan makes the tag depend on two rehearsals that have not happened yet.
+
+---
+
+## Summary of iterations 2–8 (branch `iterations-2-8`)
+
+| It. | Commit | Main result |
+| --- | --- | --- |
+| 2 | c7a9d9c | LLM client, validation v1, `extract_facts`, full gate suite |
+| 3 | 8a5459a | Real Executor (plan → tools → JSON, revise in the same session) and real Judge (strict, hash-bound); `--mode real` |
+| 4 | acd4b2f | Guardrails (input, attachments, retrieval, output), budgets, `assess_against_law`, `check_coverage`, `find_related_articles` |
+| 5 | bb18597 | Documents pre-segmented, targeted revise, validation v2, Judge trimming, 27-task dev set, `score.py` (mock baseline 0.63) |
+| 6 | 412cea8 | Global cutoff, checkpoint + `--resume`, RAG retry / cache / fault injection, 60-task stress test |
+| 7 | 6ccc785 | Team 2 HTTP / Python adapters with reconciliation, parser fallback, live contract tests, `profile_run.py`, tuning notes |
+| 8 | (this commit) | Failure drills, final security suite, runbook, release config, acceptance checklist |
+
+**What needs people now:** put real keys in `.env` and run the pre-flight in `docs/runbook.md` (first real-model run, to confirm tool calling and the Judge's JSON); get Team 2's endpoint or chunks file and run `pytest -m live`; collect the organizers' answers (Q1–Q3); hold the two rehearsals; then tag `v1.0`.

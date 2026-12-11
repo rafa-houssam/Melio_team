@@ -160,7 +160,8 @@ async def _process(task: Task, deps: GateDeps, sm: TaskStateMachine, trace: Task
         trace.corrections_used += 1
         trace.feedback.append([i.issue_id for i in feedback.issues])
         last_feedback = feedback
-        assert session.session_id == trace.session_id, "revision must go to the originating session"
+        if session.session_id != trace.session_id:           # explicit, not an assert: survives python -O
+            raise _Fail("EXECUTOR_FAILED", "revision must go to the originating session")
         candidate = await _executor_step(session.revise(frozen, feedback),
                                          budget.cycle_timeout(deps.cfg, deps.deadline))
 

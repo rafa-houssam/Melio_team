@@ -27,6 +27,6 @@ jobs:
       - name: gate suite (required, never skipped)
         run: pytest -q tests/test_gate.py
       - name: e2e smoke on the dev tasks
-        run: python -m wb.cli dev/tasks_dev.json -o answers.json --mode mock --trace-dir run
+        run: python -m wb.cli run dev/tasks_dev.json -o answers.json --mode mock --config config/competition.yaml --trace-dir run
       - name: Score the mock run (informational)
         run: python scripts/score.py answers.json --trace run/trace.jsonl

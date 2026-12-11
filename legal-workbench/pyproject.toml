@@ -14,6 +14,9 @@ dependencies = [
     "lingua-language-detector>=2.0",
 ]
 
+[project.scripts]
+workbench = "wb.cli:main"
+
 [project.optional-dependencies]
 dev = ["pytest>=8", "pytest-asyncio>=0.23", "ruff>=0.5", "mypy>=1.10", "types-PyYAML"]
 
