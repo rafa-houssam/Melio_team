@@ -2,7 +2,7 @@
 
 Owner: Developer A.
 
-Iteration 1: load -> process every task concurrently -> one answer per id, in input order -> atomic write.
+Load -> process every task concurrently -> one answer per id, in input order -> atomic write.
 Any exception in one task becomes that task's TaskError and never stops the others.
 Deadlines, the global cutoff, checkpointing and --resume arrive in Iteration 6.
 """
@@ -18,10 +18,11 @@ from typing import Any
 
 from wb.config import load_config
 from wb.contracts import Answer, TaskError
-from wb.executor import StubExecutor
+from wb.executor import LLMExecutor, StubExecutor
 from wb.gate import GateDeps, TaskTrace, process
 from wb.ingest import LoadedEntry, load_entries
-from wb.judge import ScriptedJudge
+from wb.judge import LLMJudge, ScriptedJudge
+from wb.llm import ChatClient, LLMClient
 from wb.output import check_answers, error_to_answer, write_answers
 from wb.rag_client import make_rag_client
 from wb.trace import trace_record, write_traces
@@ -42,6 +43,14 @@ def mock_deps(cfg: dict[str, Any]) -> GateDeps:
     rag, store = make_rag_client(cfg)
     executor = StubExecutor(store, rag, max_tool_calls=cfg["executor"]["max_tool_calls"])
     return GateDeps(executor=executor, judge=ScriptedJudge(default="APPROVE"), cfg=cfg)
+
+
+def real_deps(cfg: dict[str, Any], llm: ChatClient | None = None) -> GateDeps:
+    """Competition wiring: LLMExecutor + LLMJudge over the configured RAG. Raises LLMUnavailable without keys."""
+    rag, store = make_rag_client(cfg)
+    llm = llm or LLMClient.from_config(cfg)
+    judge = LLMJudge(llm, cfg["llm"]["judge_model"], temperature=cfg["llm"].get("temperature_judge", 0.0))
+    return GateDeps(executor=LLMExecutor(store, rag, llm, cfg), judge=judge, cfg=cfg)
 
 
 async def run_all(tasks_path: str, out_path: str, deps: GateDeps | None = None,

@@ -16,6 +16,9 @@ LLM_TOOLS: dict[str, ToolSpec] = {
                  "List the facts stated in a request field, an attachment or a unit (dates, parties, amounts), "
                  "each with a verbatim quote.",
                  llm_tools.ExtractFactsArgs, llm_tools.extract_facts),
+        ToolSpec("extract_requirements",
+                 "Checklist of what the original request asks for, one item per part. Call it first.",
+                 llm_tools.ExtractRequirementsArgs, llm_tools.extract_requirements),
     )
 }
 

@@ -138,7 +138,7 @@ async def _process(task: Task, deps: GateDeps, sm: TaskStateMachine, trace: Task
 
         if not issues:
             sm.to(TaskState.PENDING_JUDGMENT)
-            evidence = [session.evidence[c] for c in frozen.cited_chunk_ids() if c in session.evidence]
+            evidence = judge_evidence(frozen, session.evidence, deps.cfg["gate"].get("judge_max_passages", 12))
             verdict = await _judge_with_retry(deps.judge, task, frozen, h, evidence, gate, trace)
             if verdict.decision == "APPROVED" and not verdict.issues and verdict.candidate_hash == h:
                 break                                                 # the ONLY exit towards success
@@ -165,6 +165,13 @@ async def _process(task: Task, deps: GateDeps, sm: TaskStateMachine, trace: Task
         raise _Fail("EXECUTOR_FAILED", "empty answer")
     sm.to(TaskState.COMPLETED)
     return answer
+
+
+def judge_evidence(result: ExecutorResult, evidence: dict[str, Chunk], limit: int) -> list[Chunk]:
+    """What the Judge reads: the cited passages only; for a refusal, what was retrieved (first `limit`)."""
+    if result.refused:
+        return list(evidence.values())[:limit]
+    return [evidence[c] for c in result.cited_chunk_ids() if c in evidence]
 
 
 def _unaddressed(result: ExecutorResult, feedback: Feedback | None) -> list[Issue]:

@@ -49,7 +49,8 @@ async def test_skeleton_mixed_tasks(tmp_path) -> None:
 
 def test_cli_on_the_dev_tasks(tmp_path, capsys) -> None:
     out = tmp_path / "answers.json"
-    assert main([str(DEV_TASKS), "-o", str(out), "--trace-dir", str(tmp_path / "run")]) == 0
+    assert main([str(DEV_TASKS), "-o", str(out), "--trace-dir", str(tmp_path / "run"),
+                 "--mode", "mock"]) == 0
     traces = [json.loads(line) for line in (tmp_path / "run" / "trace.jsonl").read_text(encoding="utf-8").splitlines()]
     assert [t["task_id"] for t in traces] == [t["id"] for t in _read(DEV_TASKS)]
     assert {t["final_state"] for t in traces} >= {"COMPLETED", "REFUSED"}

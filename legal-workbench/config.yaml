@@ -21,6 +21,7 @@ gate:
   cycle_timeout_s: 240                # one generate/revise + validate + judge cycle
   judge_timeout_s: 60
   judge_transient_retries: 1
+  judge_max_passages: 12             # passages shown to the Judge for a refusal
 
 runner:
   concurrency: 8

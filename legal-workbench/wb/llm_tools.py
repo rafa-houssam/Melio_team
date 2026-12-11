@@ -112,3 +112,34 @@ async def extract_facts(ctx: ToolContext, args: ExtractFactsArgs) -> dict[str, A
 
 def dumps(obj: Any) -> str:
     return json.dumps(obj, ensure_ascii=False)
+
+
+# --------------------------------------------------------------------------- extract_requirements
+
+
+class ExtractRequirementsArgs(_Args):
+    pass
+
+
+class _Requirements(_Out):
+    requirements: list[str] = Field(default_factory=list)
+
+
+async def extract_requirements(ctx: ToolContext, args: ExtractRequirementsArgs) -> dict[str, Any]:
+    """The checklist of what the ORIGINAL request asks for, one item per part. Without a model: one item
+    per non-empty request field, so planning never blocks on the LLM."""
+    fields = {k: v for k, v in ctx.task.fields.items() if v.strip()}
+    attached = [a.field for a in ctx.task.attachments]
+    fallback = [f"{k}: {v[:200]}" for k, v in fields.items()] + [f"use the attached {f}" for f in attached]
+    if ctx.llm is None:
+        return {"requirements": fallback, "source": "fields"}
+    request = dumps({"fields": fields, "attachments": attached})
+    try:
+        out = await _ask(ctx, "List what the request asks for: one short item per distinct part (question, "
+                         "document to check, text to draft, comparison, form or length required). Keep the request's "
+                         'language. Return {"requirements": [...]}. Do not answer the request.', _data(request),
+                         _Requirements)
+    except ToolError:
+        return {"requirements": fallback, "source": "fields"}
+    items = [r.strip() for r in out.requirements if r.strip()][:12]
+    return {"requirements": items or fallback, "source": "model" if items else "fields"}

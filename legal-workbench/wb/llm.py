@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from pathlib import Path
 from typing import Any, Protocol, TypeVar
 
 import httpx
@@ -124,3 +125,12 @@ async def chat_json(client: ChatClient, model: str, messages: list[Message], sch
         return schema.model_validate(parse_json_object(reply.get("content")))
     except ValidationError as exc:
         raise LLMBadOutput(f"reply does not match {schema.__name__}: {exc.errors()[:3]}") from exc
+
+
+_PROMPTS = Path(__file__).resolve().parent / "prompts"
+LANGUAGE_NAMES = {"ar": "Arabic", "fr": "French", "en": "English"}
+
+
+def load_prompt(name: str) -> str:
+    """Text of wb/prompts/<name>.md."""
+    return (_PROMPTS / f"{name}.md").read_text(encoding="utf-8")

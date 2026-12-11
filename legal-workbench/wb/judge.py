@@ -2,16 +2,20 @@
 
 Owner: Developer B.
 
-Iteration 1: ScriptedJudge, for testing the approval gate. The LLM Judge arrives in Iteration 3.
+ScriptedJudge drives the gate tests; LLMJudge is the real Judge (Iteration 3).
 """
 
 from __future__ import annotations
 
+import json
 from collections import defaultdict, deque
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import Any, Literal
 
-from wb.contracts import Chunk, ExecutorResult, Issue, JudgeError, Task, Verdict
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from wb.contracts import Chunk, ExecutorResult, Issue, IssueCategory, JudgeError, Task, Verdict
+from wb.llm import LANGUAGE_NAMES, ChatClient, LLMBadOutput, LLMError, load_prompt, parse_json_object
 
 # Shorthand steps a script may use instead of a full Verdict.
 Step = Literal["APPROVE", "REJECT", "ERROR", "TIMEOUT", "WRONG_HASH"]
@@ -80,3 +84,93 @@ class ScriptedJudge:
 
     def calls_for(self, task_id: str) -> list[JudgeCall]:
         return [c for c in self.calls if c.task_id == task_id]
+
+
+# --------------------------------------------------------------------------- LLM Judge (Iteration 3)
+
+
+class _JudgeIssue(BaseModel):
+    """Exactly the fields of an Issue. Any extra key (e.g. replacement text) makes the verdict malformed."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    issue_id: str | None = None
+    category: IssueCategory
+    where: str = Field(min_length=1, max_length=64)
+    problem: str = Field(min_length=1)
+    required_action: str = Field(min_length=1)
+
+
+class _JudgeReply(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    decision: Literal["APPROVED", "REJECTED"]
+    issues: list[_JudgeIssue] = []
+
+
+def parse_verdict(content: str | None, result_hash: str) -> Verdict:
+    """Strict: the reply must be one JSON object with exactly `decision` and `issues`, using known
+    categories, and the decision must agree with the issues. Anything else raises JudgeError."""
+    try:
+        reply = _JudgeReply.model_validate(parse_json_object(content))
+    except (LLMBadOutput, ValidationError) as exc:
+        raise JudgeError(f"malformed verdict: {exc}") from exc
+    issues = []
+    for n, issue in enumerate(reply.issues, start=1):
+        issues.append(Issue(issue_id=issue.issue_id or f"j{n}", category=issue.category, where=issue.where,
+                            problem=issue.problem, required_action=issue.required_action))
+    if len({i.issue_id for i in issues}) != len(issues):
+        raise JudgeError("malformed verdict: duplicate issue ids")
+    try:
+        return Verdict(decision=reply.decision, candidate_hash=result_hash, issues=issues)
+    except ValidationError as exc:
+        raise JudgeError(f"malformed verdict: {exc.errors()[0]['msg']}") from exc
+
+
+_CONTENT_CHECKS = {
+    "assessment": "- **missing_as_conflict**: in `assessment` claims, a missing element is never presented as a "
+                  "conflict, and each status matches the unit's text and the provision. Units that cannot be "
+                  "assessed are marked as such.\n",
+    "proposal": "- **unlabeled_proposal**: every `proposal` claim is presented as a choice, never as a legal "
+                "requirement.\n",
+}
+
+
+@dataclass
+class LLMJudge:
+    """One call to the strong model at temperature 0. Fails closed: any problem raises JudgeError."""
+
+    llm: ChatClient
+    model: str
+    temperature: float = 0.0
+    max_tokens: int = 2048
+    max_passage_chars: int = 4000
+
+    def build_messages(self, task: Task, result: ExecutorResult, evidence: list[Chunk]) -> list[dict[str, Any]]:
+        kinds = {c.kind for c in result.claims}
+        checks = "".join(text for kind, text in _CONTENT_CHECKS.items() if kind in kinds)
+        system = load_prompt("judge").format(language_name=LANGUAGE_NAMES[task.language], content_checks=checks)
+        cited = set(result.cited_chunk_ids())
+        passages = [{"chunk_id": c.id, "citation": c.citation().model_dump(), "text": c.text[:self.max_passage_chars]}
+                    for c in evidence if result.refused or c.id in cited]
+        claims = [{"n": i, "kind": c.kind, "text": c.text, "chunk_ids": c.chunk_ids} for i, c in enumerate(result.claims)]
+        user = "\n\n".join([
+            "ORIGINAL REQUEST:\n<data>\n" + json.dumps(task.raw, ensure_ascii=False, default=str) + "\n</data>",
+            "CHECKLIST:\n" + json.dumps(result.plan, ensure_ascii=False),
+            "CANDIDATE ANSWER (refused=" + str(result.refused).lower() + "):\n<data>\n" + result.answer_text + "\n</data>",
+            "CLAIMS:\n" + json.dumps(claims, ensure_ascii=False),
+            ("RETRIEVED PASSAGES (the answer is a refusal):" if result.refused else "CITED PASSAGES:")
+            + "\n<data>\n" + json.dumps(passages, ensure_ascii=False) + "\n</data>",
+        ])
+        return [{"role": "system", "content": system}, {"role": "user", "content": user}]
+
+    async def evaluate(self, task: Task, result: ExecutorResult, result_hash: str,
+                       evidence: list[Chunk]) -> Verdict:
+        if result.content_hash() != result_hash:
+            raise JudgeError("result does not match the hash it was submitted with")
+        try:
+            reply = await self.llm.chat(self.model, self.build_messages(task, result, evidence),
+                                        temperature=self.temperature, max_tokens=self.max_tokens, json_mode=True)
+        except LLMError as exc:
+            raise JudgeError(f"judge model failed: {exc}") from exc
+        return parse_verdict(reply.get("content"), result_hash)
