@@ -3,13 +3,18 @@
 Owner: Developer A.
 
 Everything that talks to a model takes a `ChatClient`. Tests pass a FakeLLM (tests/fakes.py); production
-passes LLMClient.from_config(cfg).
+passes make_llm(cfg).
+
+Credentials per role (executor / judge / fast): LLM_<ROLE>_BASE_URL and LLM_<ROLE>_API_KEY, each falling back
+to the shared LLM_BASE_URL / LLM_API_KEY. So one key for everything works, and so does one key (or one
+provider) per model. See .env.example.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
 from pathlib import Path
 from typing import Any, Protocol, TypeVar
@@ -134,3 +139,59 @@ LANGUAGE_NAMES = {"ar": "Arabic", "fr": "French", "en": "English"}
 def load_prompt(name: str) -> str:
     """Text of wb/prompts/<name>.md."""
     return (_PROMPTS / f"{name}.md").read_text(encoding="utf-8")
+
+
+# --------------------------------------------------------------------------- one client per model role
+
+ROLES = ("executor", "judge", "fast")
+
+
+def _env(name: str) -> str:
+    value = os.environ.get(name, "").strip()
+    return "" if value == "replace-me" else value
+
+
+def role_credentials(cfg: dict[str, Any], role: str) -> tuple[str, str]:
+    """(base_url, api_key) for a role: LLM_<ROLE>_* if set, else the shared variables named in config."""
+    llm = cfg["llm"]
+    prefix = f"LLM_{role.upper()}_"
+    base_url = _env(prefix + "BASE_URL") or _env(llm["base_url_env"])
+    key = _env(prefix + "API_KEY") or _env(llm["api_key_env"])
+    missing = [n for n, v in ((f"{prefix}BASE_URL or {llm['base_url_env']}", base_url),
+                              (f"{prefix}API_KEY or {llm['api_key_env']}", key)) if not v]
+    if missing:
+        raise LLMUnavailable(f"no credentials for the {role} model: set {' and '.join(missing)} (see .env.example)")
+    return base_url, key
+
+
+class LLMRouter:
+    """A ChatClient that sends each call to the client holding the credentials of the model's role."""
+
+    def __init__(self, by_model: dict[str, ChatClient], default: ChatClient) -> None:
+        self.by_model, self.default = by_model, default
+
+    async def chat(self, model: str, messages: list[Message], **kwargs: Any) -> Message:
+        return await self.by_model.get(model, self.default).chat(model, messages, **kwargs)
+
+    async def aclose(self) -> None:
+        for client in {id(c): c for c in [*self.by_model.values(), self.default]}.values():
+            close = getattr(client, "aclose", None)
+            if close is not None:
+                await close()
+
+
+def make_llm(cfg: dict[str, Any], transport: httpx.AsyncBaseTransport | None = None) -> ChatClient:
+    """One LLMClient per distinct (base_url, key) pair, routed by model name. Raises LLMUnavailable if any role
+    has no credentials. A single LLMClient when every role shares the same credentials."""
+    llm = cfg["llm"]
+    clients: dict[tuple[str, str], LLMClient] = {}
+    by_model: dict[str, ChatClient] = {}
+    for role in ROLES:
+        creds = role_credentials(cfg, role)
+        if creds not in clients:
+            clients[creds] = LLMClient(*creds, timeout_s=llm["request_timeout_s"], max_retries=llm["max_retries"],
+                                       transport=transport)
+        by_model.setdefault(llm[f"{role}_model"], clients[creds])
+    if len(clients) == 1:
+        return next(iter(clients.values()))
+    return LLMRouter(by_model, default=by_model[llm["executor_model"]])

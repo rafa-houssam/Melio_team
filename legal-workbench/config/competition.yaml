@@ -4,8 +4,8 @@
 # All tunables live here. Environment variables override with WB_<SECTION>_<KEY>, e.g. WB_GATE_MAX_CORRECTIONS=1
 
 llm:
-  base_url_env: LLM_BASE_URL          # OpenAI-compatible endpoint of the provider
-  api_key_env: LLM_API_KEY
+  base_url_env: LLM_BASE_URL          # shared OpenAI-compatible endpoint; per role: LLM_EXECUTOR_BASE_URL,
+  api_key_env: LLM_API_KEY            # LLM_JUDGE_BASE_URL, LLM_FAST_BASE_URL (+ _API_KEY), see .env.example
   executor_model: Qwen/Qwen3.8-27B
   judge_model: google/gemma-4-31B
   fast_model: Qwen/Qwen3.5-9B

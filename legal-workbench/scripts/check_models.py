@@ -1,7 +1,8 @@
 """Hour-1 smoke check: one tiny call to each configured model, plus a tool-calling probe.
 
 Usage:  python scripts/check_models.py
-Needs LLM_BASE_URL and LLM_API_KEY in .env (OpenAI-compatible /chat/completions endpoint).
+Uses the credentials of each role (LLM_<ROLE>_BASE_URL / LLM_<ROLE>_API_KEY, else LLM_BASE_URL / LLM_API_KEY),
+exactly as the workbench does (OpenAI-compatible /chat/completions endpoint).
 """
 
 from __future__ import annotations
@@ -13,7 +14,8 @@ from pathlib import Path
 import httpx
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from wb.config import load_config, secret
+from wb.config import load_config
+from wb.llm import LLMUnavailable, role_credentials
 
 PROBE_TOOL = {
     "type": "function",
@@ -51,22 +53,27 @@ def call(client: httpx.Client, model: str, with_tool: bool) -> str:
 
 
 def main() -> int:
-    cfg = load_config()["llm"]
-    client = httpx.Client(base_url=secret(cfg["base_url_env"]),
-                          headers={"Authorization": f"Bearer {secret(cfg['api_key_env'])}"},
-                          timeout=cfg["request_timeout_s"])
+    full = load_config()
+    cfg = full["llm"]
     failures = 0
-    for role in ("executor_model", "judge_model", "fast_model"):
-        model = cfg[role]
-        for with_tool in (False, True) if role == "executor_model" else (False,):
-            label = f"{role:15s} {model:28s} {'tools' if with_tool else 'chat '}"
+    for role in ("executor", "judge", "fast"):
+        model = cfg[f"{role}_model"]
+        try:
+            base_url, key = role_credentials(full, role)
+        except LLMUnavailable as exc:
+            failures += 1
+            print(f"{role:9s} {model:28s} -> FAILED: {exc}")
+            continue
+        client = httpx.Client(base_url=base_url, headers={"Authorization": f"Bearer {key}"},
+                              timeout=cfg["request_timeout_s"])
+        for with_tool in (False, True) if role == "executor" else (False,):
+            label = f"{role:9s} {model:28s} {'tools' if with_tool else 'chat '}"
             try:
                 print(f"{label} -> {call(client, model, with_tool)}")
             except Exception as exc:  # noqa: BLE001 - report every failure, keep going
                 failures += 1
                 print(f"{label} -> FAILED: {exc}")
     return 1 if failures else 0
-
 
 if __name__ == "__main__":
     raise SystemExit(main())

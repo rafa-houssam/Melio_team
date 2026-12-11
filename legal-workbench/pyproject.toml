@@ -27,7 +27,8 @@ packages = ["wb"]
 testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-markers = ["live: needs a real LLM endpoint or Team 2 service (skipped unless configured)"]
+markers = ["live: needs a real LLM endpoint or Team 2 service; run with: pytest -m live"]
+addopts = "-m 'not live'"
 
 [tool.ruff]
 line-length = 110

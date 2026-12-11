@@ -33,7 +33,7 @@ from wb.gate import GateDeps, TaskTrace, process
 from wb.guardrails import output_problems
 from wb.ingest import LoadedEntry, load_entries
 from wb.judge import LLMJudge, ScriptedJudge
-from wb.llm import ChatClient, LLMClient
+from wb.llm import ChatClient, make_llm
 from wb.output import check_answers, error_to_answer, write_answers
 from wb.rag_client import make_rag_client
 from wb.trace import trace_record, write_traces
@@ -61,7 +61,7 @@ def mock_deps(cfg: dict[str, Any]) -> GateDeps:
 def real_deps(cfg: dict[str, Any], llm: ChatClient | None = None) -> GateDeps:
     """Competition wiring: LLMExecutor + LLMJudge over the configured RAG. Raises LLMUnavailable without keys."""
     rag, store = make_rag_client(cfg)
-    llm = llm or LLMClient.from_config(cfg)
+    llm = llm or make_llm(cfg)
     judge = LLMJudge(llm, cfg["llm"]["judge_model"], temperature=cfg["llm"].get("temperature_judge", 0.0))
     return GateDeps(executor=LLMExecutor(store, rag, llm, cfg), judge=judge, cfg=cfg)
 
