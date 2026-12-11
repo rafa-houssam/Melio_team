@@ -188,3 +188,17 @@ async def test_an_empty_final_reply_is_told_that_tools_are_gone(store, rag) -> N
     result = await session.run()                         # step 1 searches, step 2 (no tools) is empty once
     assert not result.refused and session.empty_replies == 1 and session.messages[-2]["content"] == TOOLS_UNAVAILABLE
     assert llm.calls[-1].json_mode and not llm.calls[-2].json_mode   # the retry cannot produce a tool call
+
+
+async def test_an_unknown_claim_kind_becomes_an_assessment_that_needs_evidence(store, rag) -> None:
+    def odd_kind(model, messages, tools):
+        reply = search_then_answer(model, messages, tools)
+        if reply.get("content"):
+            body = json.loads(reply["content"])
+            body["claims"][0]["kind"] = "Violation"                 # not a kind of the contract
+            reply = as_json(body)
+        return reply
+
+    session = LLMExecutor(store, rag, _llm(odd_kind), _cfg()).open_session(make_task(question=Q))
+    result = await session.run()
+    assert result.claims[0].kind == "assessment" and result.claims[0].chunk_ids

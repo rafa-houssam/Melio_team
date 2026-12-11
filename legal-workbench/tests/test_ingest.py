@@ -96,6 +96,11 @@ def test_wrapped_task_list_and_bad_top_level(tmp_path) -> None:
     ("Quelles sont les règles applicables au fonds des catastrophes naturelles ?", "fr"),
     ("What does the content of the public procurement electronic portal include?", "en"),
     ("Que dit l'article 5 du décret 26-107 (المادة 5) ?", "fr"),
+    ("ما هي مدة صلاحية l'autorisation de production cinématographique ؟", "ar"),     # Arabic frame, French term
+    ("ما هي مدة préavis ؟", "ar"),
+    ("Quel est le délai prévu pour la « الكفالة » en droit algérien ?", "fr"),         # French frame, quoted Arabic
+    ("Que signifie « المرسوم التنفيذي المتعلق بالقبول المؤقت للعتاد » ?", "fr"),
+    ("واش يقول القانون على الطرد من الخدمة؟", "ar"),
     ("", "ar"),
 ])
 def test_detect_language(text: str, lang: str) -> None:

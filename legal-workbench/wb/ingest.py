@@ -23,6 +23,10 @@ log = logging.getLogger(__name__)
 
 _ARABIC_CHAR = re.compile(r"[؀-ۿ]")
 _LATIN_CHAR = re.compile(r"[A-Za-zÀ-ÿ]")
+_ARABIC_WORD = re.compile(r"[\u0621-\u064A\u0671-\u06D3]+")
+_LATIN_WORD = re.compile(r"[A-Za-zÀ-ÿ]+(?:['’][A-Za-zÀ-ÿ]+)*")
+_QUOTED = re.compile(r"«[^»]*»|“[^”]*”|\"[^\"]*\"|\([^)]*\)")
+ARABIC_WORD_WEIGHT = 1.3     # Arabic joins articles and prepositions to the word (ال، و، ب، ل): fewer words, same text
 
 
 @dataclass
@@ -163,14 +167,19 @@ def _detector() -> Any:
 
 
 def detect_language(text: str) -> Language:
-    """ar / fr / en. Arabic script decides alone; French vs English is left to lingua. Default: ar."""
-    arabic = len(_ARABIC_CHAR.findall(text))
-    latin = len(_LATIN_CHAR.findall(text))
+    """ar / fr / en. Arabic vs Latin script by words, outside quotes and parentheses (a quoted term does not
+    decide: « ما هي مدة صلاحية l'autorisation de production ؟ » is Arabic, « Que dit l'article 5 (المادة 5) ? »
+    French). French vs English is left to lingua. Default: ar."""
+    frame = _QUOTED.sub(" ", text)
+    if not _ARABIC_WORD.search(frame) and not _LATIN_WORD.search(frame):
+        frame = text
+    arabic = len(_ARABIC_WORD.findall(frame)) * ARABIC_WORD_WEIGHT
+    latin = len(_LATIN_WORD.findall(frame))
     if arabic == 0 and latin == 0:
         return "ar"
     if arabic >= latin:
         return "ar"
-    detected = _detector().detect_language_of(text)
+    detected = _detector().detect_language_of(frame)
     name = getattr(detected, "name", "")
     if name == "ENGLISH":
         return "en"

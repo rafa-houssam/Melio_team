@@ -13,14 +13,14 @@ import asyncio
 import itertools
 import json
 import re
-from typing import Any
+from typing import Any, get_args
 
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
 
 from wb import validation
 from wb.budget import executor_limits
 from wb.chunks import FileChunkStore
-from wb.contracts import Chunk, Claim, ExecutorResult, Feedback, Issue, Language, RAGClient, Task
+from wb.contracts import Chunk, Claim, ClaimKind, ExecutorResult, Feedback, Issue, Language, RAGClient, Task
 from wb.guardrails import CANARY
 from wb.llm import LANGUAGE_NAMES, ChatClient, LLMBadOutput, load_prompt, parse_json_object, usage_label
 from wb.rag_client import make_parser
@@ -127,6 +127,14 @@ class _FinalClaim(BaseModel):
     text: str
     kind: str
     chunk_ids: list[str] = []
+
+    @field_validator("kind", mode="after")
+    @classmethod
+    def _known_kind(cls, kind: str) -> str:
+        """A kind outside the contract becomes `assessment`: still a claim that needs evidence, so validation and
+        the Judge check it, instead of the whole answer being thrown away."""
+        kind = kind.strip().lower()
+        return kind if kind in get_args(ClaimKind) else "assessment"
 
 
 class _Final(BaseModel):
