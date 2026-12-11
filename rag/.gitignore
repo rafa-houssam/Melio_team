@@ -16,3 +16,8 @@ __pycache__/
 # IDE
 .vscode/
 .idea/
+# Other chunking outputs (a re-chunk kept beside out/, e.g. out_rechunk/) and the PDFs to chunk: same size limits
+out_*/
+out-*/
+input_french/
+input_arabic/
