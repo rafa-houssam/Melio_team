@@ -13,7 +13,7 @@
     doc = retrieval.ingest_document("new_issue.pdf")   # a document handed in at query time
     doc.search("que prévoit l'article 3 ?")            # same result shape, that document only
 
-The collection and the embedding model (bge-m3, shared by both languages) is loaded once per process, on the first
+The collection and the embedding model (bge-m3, shared by both languages) are loaded once per process, on the first
 call (or by warmup()): that call takes about a minute, the following ones well under a second.
 
 Works from any folder:  `import retrieval` with rag/ on the path, or `from rag import retrieval`.
