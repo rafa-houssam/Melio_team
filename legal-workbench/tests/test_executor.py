@@ -187,3 +187,4 @@ async def test_an_empty_final_reply_is_told_that_tools_are_gone(store, rag) -> N
     session = LLMExecutor(store, rag, llm, _cfg(max_steps=2, max_tool_calls=10)).open_session(make_task(question=Q))
     result = await session.run()                         # step 1 searches, step 2 (no tools) is empty once
     assert not result.refused and session.empty_replies == 1 and session.messages[-2]["content"] == TOOLS_UNAVAILABLE
+    assert llm.calls[-1].json_mode and not llm.calls[-2].json_mode   # the retry cannot produce a tool call
