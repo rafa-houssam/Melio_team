@@ -37,7 +37,7 @@ preambles are searched by keywords only. The eight data files are marked read-on
 ## Setup
 
 ```
-pip install torch --index-url https://download.pytorch.org/whl/cu132    # NVIDIA GPU; use .../whl/cpu without one
+pip install torch --index-url https://download.pytorch.org/whl/cu128    # NVIDIA GPU (cu128 or newer for RTX 50xx); .../whl/cpu without one
 pip install -r requirements.txt
 python -c "import torch; print(torch.cuda.is_available())"              # True = the build runs on the GPU
 python pipeline.py embed                                                # out/ -> out/index/fr + out/index/ar
@@ -142,59 +142,80 @@ Measured on a CPU: a 32-page issue takes about 2 minutes the first time, then op
 
 ## Models
 
-Two embedding models, one per language, each with its own index. Both run locally: no API, no cost.
+**One embedding model for both editions: `BAAI/bge-m3`**, multilingual (more than 100 languages, French and
+Arabic included). French and Arabic each keep their own index, but the vectors live in the same space, and
+the model is loaded once per process for both. It runs locally: no API, no cost.
 
-| | French | Arabic |
-|---|---|---|
-| Model ID | `OrdalieTech/Solon-embeddings-large-0.1` | `BAAI/bge-m3` |
-| Pinned revision | `9f6465f6ea2f6d10c6294bc15d84edf87d47cdef` | `5617a9f61b028005a4858fdac845db406aefb181` |
-| Architecture | XLM-RoBERTa large, 24 layers | XLM-RoBERTa large, 24 layers |
-| Parameters | 559,890,432 (560 M) | 567,754,752 (568 M) |
-| Weights on disk | 2.24 GB | 2.27 GB |
-| Vector size | 1024 | 1024 |
-| Tokens per passage | 512 (the model's maximum) | 1024 (the model accepts 8192) |
-| Query prefix | `query : ` | none |
-| Licence | MIT | MIT |
-| Cost | free, local | free, local |
+| | French and Arabic |
+|---|---|
+| Model ID | `BAAI/bge-m3` |
+| Pinned revision | `5617a9f61b028005a4858fdac845db406aefb181` |
+| Architecture | XLM-RoBERTa large, 24 layers, [CLS] pooling, vectors normalised to length 1 |
+| Parameters | 567,754,752 (568 M) |
+| Weights on disk | 2.27 GB (`pytorch_model.bin`) |
+| Vector size | **1024** |
+| Tokens per passage | 1024 (the model accepts 8192) |
+| Query / passage prefix | none |
+| Backend | `st` (PyTorch through sentence-transformers), `float16` on a GPU, float32 on a CPU |
+| Licence | MIT |
+| Cost | free, local |
+
+French used to be embedded with `OrdalieTech/Solon-embeddings-large-0.1`, which reads at most 512 tokens and
+cut 11% of the French passages. With bge-m3 at 1024 tokens, few passages are cut in either language.
 
 Keyword search is Okapi BM25 built here (no model). Dense and keyword ranks are fused with
 reciprocal rank fusion. No reranker and no generation model are used in this layer.
 
 The models are set in `MODELS` at the top of `jo_index.py` and pinned, with their revisions, in
 `out/index_config.json`, which wins. Changing a model or revision there makes the next `embed`
-rebuild that language's vectors.
+rebuild that language's vectors. Options of the `st` backend in that file: `device` (`null` = the GPU if
+torch sees one), `dtype` (`"float16"` on a GPU), `batch` (halved automatically if the GPU runs out of
+memory, so a value too large for a smaller card costs speed, never the build).
 
 After the first download, set `HF_HUB_OFFLINE=1` to stop the Hugging Face library from calling
 the network at start-up.
 
 ## Index build figures
 
-**The full index has not been built yet.** The machine this was prepared on has no NVIDIA GPU
-(Intel UHD Graphics; `torch.cuda.is_available()` is `False`), and on its CPU the build would take
-more than a day. After `python pipeline.py embed` on a GPU machine, print the real figures with:
+### GPU (measured 2026-12-11)
+
+NVIDIA GeForce RTX 5070 Laptop GPU (8 GB, compute capability 12.0), driver 616.64, torch 2.11.0+cu128
+(any CUDA 12.8+ build supports this card; no separate CUDA toolkit is needed), sentence-transformers 6.3.0,
+bge-m3 in float16, batch 32, 1024 tokens. Measured on the 238-passage Arabic sample (227 embedded,
+239 tokens on average) and on that sample repeated 10 times:
+
+| step | measured |
+|---|---|
+| Model load (from the local cache) | about 4 s |
+| 2,270 passages | 16 s = **144 passages/s** |
+| Peak GPU memory | 2.6 GB |
+| One question, after loading | 0.02 to 0.08 s |
+
+The full collection averages fewer tokens per passage (French 205, Arabic 219), so expect about
+**9 minutes for the 75,154 French passages and 7 minutes for the 62,522 Arabic ones**. The real
+figures of a build are in `out/index/<lang>/meta.json`:
 
 ```
 python -c "import json; [print(l, json.load(open(f'out/index/{l}/meta.json'))) for l in ('fr', 'ar')]"
 ```
 
-Measured on that laptop (Intel i5-1245U, 10 cores, CPU only, torch 2.15.0):
+Checks on the sample (meaning-only search, Arabic index): an Arabic question and French and English
+questions on the same subjects each found the expected text at rank 1, since bge-m3 matches across languages.
+
+### CPU (measured earlier, with the previous French model)
+
+Intel i5-1245U, 10 cores, CPU only, torch 2.15.0:
 
 | step | measured |
 |---|---|
 | Keyword (BM25) index, French, 81,377 chunks | 15 s |
 | Keyword (BM25) index, Arabic, 69,665 chunks | 14 s |
-| French model, representative sample of 1,525 passages | 1,213 s = **1.26 passages/s** |
+| French model (Solon), representative sample of 1,525 passages | 1,213 s = 1.26 passages/s |
 | One 32-page issue through `ingest_document` (142 chunks, 112 embedded) | 122 s in all |
-| One search, French model, after loading | 0.15 to 0.4 s |
+| One search, after loading | 0.15 to 0.4 s |
 
-At that rate the 75,154 French passages take about 16.6 hours on the CPU. The Arabic model was
-not run here; it has the same architecture and the Arabic passages hold about 10% fewer tokens
-(13.7 M against 15.4 M), so expect a similar time for its 62,522 passages. GPU speed was not
-measured.
-
-11% of the French passages are longer than the French model's 512 tokens: their vector covers the
-beginning only, while keyword search covers the whole passage. With 1024 tokens, under 1% of the
-Arabic passages are cut.
+On a CPU the full build takes many hours: build on a GPU machine and copy `out/index/` (about 330 MB per
+language pair of vectors and keyword index) next to the chunk files. Searching works fine on a CPU.
 
 ## Rules
 

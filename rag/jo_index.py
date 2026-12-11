@@ -212,24 +212,51 @@ _ST_MODELS = {}    # (model, revision) -> SentenceTransformer
 
 class STEmbedder:
     """Full-precision model through sentence-transformers / PyTorch: "backend": "st".
-    For a machine with an NVIDIA GPU (used automatically); slow on a CPU."""
+    For a machine with an NVIDIA GPU (used automatically); slow on a CPU.
+
+    Options in index_config.json:
+      device  "cuda" / "cpu" / null (null = CUDA if torch sees a GPU, else CPU)
+      dtype   "float16" runs the model in half precision on a GPU (about 2x faster, half the memory; the
+              vectors are stored as float16 anyway). Ignored on a CPU, where float32 is used.
+      batch   passages per forward pass. On CUDA out-of-memory the batch is halved and retried, so a
+              value that is too large for a smaller GPU only costs speed, never the build."""
 
     def __init__(self, cfg):
         self.cfg = cfg
-        k = (cfg["model"], cfg.get("revision"))
+        k = (cfg["model"], cfg.get("revision"), cfg.get("device"), cfg.get("dtype"))
         if k not in _ST_MODELS:
             from sentence_transformers import SentenceTransformer
-            _ST_MODELS[k] = SentenceTransformer(cfg["model"], revision=cfg.get("revision"), device=cfg.get("device"))
-        self.model = _ST_MODELS[k]                 # device None = CUDA if torch sees a GPU, else CPU
-        self.device = str(self.model.device)
+            m = SentenceTransformer(cfg["model"], revision=cfg.get("revision"), device=cfg.get("device"))
+            if cfg.get("dtype") == "float16" and str(m.device).startswith("cuda"):
+                m = m.half()
+            _ST_MODELS[k] = m
+        self.model = _ST_MODELS[k]
+        self.device = str(self.model.device) + (" float16" if self._half() else "")
         dim = getattr(self.model, "get_embedding_dimension", None) or self.model.get_sentence_embedding_dimension
         self.dim = dim()                           # the first name is sentence-transformers 6+, the second older
+
+    def _half(self):
+        import torch
+        return next(self.model.parameters()).dtype == torch.float16
 
     def encode(self, texts, is_query=False):
         pre = self.cfg.get("query_prefix" if is_query else "passage_prefix", "")
         self.model.max_seq_length = self.cfg.get("max_tokens", 512)
-        return self.model.encode([pre + t for t in texts], batch_size=self.cfg.get("batch", 32),
-                                 normalize_embeddings=True, show_progress_bar=False).astype(np.float32)
+        return self._encode([pre + t for t in texts], self.cfg.get("batch", 32))
+
+    def _encode(self, texts, batch):
+        import torch
+        try:
+            out = self.model.encode(texts, batch_size=batch, normalize_embeddings=True, show_progress_bar=False,
+                                    convert_to_numpy=True)
+        except torch.cuda.OutOfMemoryError:
+            torch.cuda.empty_cache()
+            if batch <= 1:
+                raise
+            print(f"CUDA out of memory with batch {batch}: retrying with {batch // 2}", file=sys.stderr)
+            self.cfg["batch"] = batch // 2         # keep the smaller batch for the rest of the build
+            return self._encode(texts, batch // 2)
+        return _unit(out)
 
 
 BACKENDS = {"onnx": OnnxEmbedder, "api": APIEmbedder, "st": STEmbedder}

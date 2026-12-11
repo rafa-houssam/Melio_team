@@ -44,7 +44,7 @@ def chunk(pdf_dir, chunks_dir, lang, workers=2, force=False):
 
 
 def embed(chunks_dir=CHUNKS_DIR, index_dir=INDEX_DIR, langs=("fr", "ar"), model=None):
-    """Step 2. chunks_<lang>.enriched.jsonl -> index (one embedding model per language + BM25)."""
+    """Step 2. chunks_<lang>.enriched.jsonl -> index per language (bge-m3 vectors + BM25)."""
     return jo_embed.embed(chunks_dir, index_dir, langs, model)
 
 
