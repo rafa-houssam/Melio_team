@@ -24,15 +24,23 @@ def order_key(chunk: Chunk) -> tuple[int, str]:
     return (int(m.group(1)) if m else 1, chunk.id)
 
 
+def unit_key(text_id: str, kind: str, chunk_id: str, article: str | None = None, annex: int | None = None,
+             table: int | None = None) -> tuple[str, str, str]:
+    """Chunks that form one unit together: the parts of one article, annex article, annex or table.
+    Works on raw fields, so a store can index a large collection without building every Chunk."""
+    if kind == "article" and article:
+        return (text_id, "article", normalize_article(article))
+    if kind == "annex_article" and article:
+        return (text_id, "annex_article", f"{annex}:{normalize_article(article)}")
+    if kind == "annex":
+        return (text_id, "annex", str(annex))
+    if kind == "table":
+        return (text_id, "table", str(table))
+    return (text_id, kind, chunk_id)
+
+
 def group_key(chunk: Chunk) -> tuple[str, str, str]:
-    """Chunks that form one unit together: the parts of one article, one annex or one table."""
-    if chunk.kind == "article" and chunk.article:
-        return (chunk.text_id, "article", normalize_article(chunk.article))
-    if chunk.kind == "annex":
-        return (chunk.text_id, "annex", str(chunk.annex))
-    if chunk.kind == "table":
-        return (chunk.text_id, "table", str(chunk.table))
-    return (chunk.text_id, chunk.kind, chunk.id)
+    return unit_key(chunk.text_id, chunk.kind, chunk.id, chunk.article, chunk.annex, chunk.table)
 
 
 class FileChunkStore:

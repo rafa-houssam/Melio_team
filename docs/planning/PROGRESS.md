@@ -216,3 +216,15 @@ python scripts/score.py answers.json --trace run/trace.jsonl
 | 8 | (this commit) | Failure drills, final security suite, runbook, release config, acceptance checklist |
 
 **What needs people now:** put real keys in `.env` and run the pre-flight in `docs/runbook.md` (first real-model run, to confirm tool calling and the Judge's JSON); get Team 2's endpoint or chunks file and run `pytest -m live`; collect the organizers' answers (Q1–Q3); hold the two rehearsals; then tag `v1.0`.
+
+## Full collection — workbench connected to Team 2's index (2026-12-11)
+
+- **What:** the workbench now searches Team 2's full collection (151,042 passages, French and Arabic, bge-m3 + BM25 built on the GPU) instead of the 238-passage sample.
+- **`wb/collection.py`** (new): `Collection` loads `rag/retrieval.py` once per run (about 20 s), converts passages to `Chunk` with their legal status, and indexes articles and text numbers for the tools; `CollectionStore` lets `get_article_context`, `verify_legal_reference` and `find_related_articles` reach the whole collection. `language` picks the edition: `ar` the Arabic one, `fr` and `en` the French one.
+- **Contract:** two new kinds, `annex_article` (cited "Annexe 1, article 1") and `body` (cited by title); `issue_date` optional; `status`, `changed_by`, `pending`, `status_notes`. All 151,042 passages validate.
+- **Legal status:** `Chunk.status_summary()` gives one line (e.g. `amended; amends: decret-executif/25-311 art. 3, from 2025-12-07 (JO-FR-…)`) shown to the Executor and the Judge as `legal_status`. Executor rule 8: never present a changed passage as the law in force; open and cite the change. The Judge checks it under `unsupported_claim`. 8,696 passages carry a change.
+- **Long articles:** `get_article_context` returns at most 7 parts around the one asked for, with `parts_shown` (some articles have 52 parts and would be cut by the 12,000-character tool cap).
+- **Language check:** citation strings of the cited passages are skipped, so an English answer may quote French titles.
+- **Config:** `rag.mode: collection` in `config/competition.yaml`; `config.yaml` stays on the sample (tests, CI).
+- **Checks:** 362 tests pass (16 new, 3 on the real index, skipped where it is not built); ruff clean; the 27 dev tasks in mock mode on the full index give the same outcomes as on the sample, every cited ID exists, Arabic tasks cite the Arabic edition and French and English tasks the French one.
+- **Open:** expected passages in `dev/expected_dev.json` still point at the sample; real-model evaluation; Arabic numbers reversed for 2020 to mid-2024 (Team 2 chunker), so `verify_legal_reference` finds those texts by number in the French edition only.

@@ -72,7 +72,8 @@ def validate(result: ExecutorResult, evidence: dict[str, Chunk], task: Task,
     for text_problem in output_problems(result.answer_text + "\n" + "\n".join(c.text for c in result.claims)):
         add("validation", "answer", text_problem,
             "Remove it: the answer may contain only legal content and official sources.")
-    problem = language_problem(result.answer_text, task.language)
+    cited = [evidence[cid] for claim in result.claims for cid in claim.chunk_ids if cid in evidence]
+    problem = language_problem(result.answer_text, task.language, quoted=citation_strings(cited))
     if problem:
         add("wrong_language", "answer", problem, f"Write the whole answer in the request language ({task.language}).")
     return issues
@@ -95,8 +96,18 @@ def uncovered_items(plan: list[str], answer: str) -> list[str]:
     return out
 
 
-def language_problem(text: str, language: str) -> str | None:
-    """None if the text is in `language`. Arabic citations inside a French or English answer are allowed."""
+def citation_strings(chunks: list[Chunk]) -> list[str]:
+    """Names of the cited texts and articles, as code builds them from metadata: an English answer may quote
+    French ones, so the language check skips them. Longest first, so a title is removed before its parts."""
+    found = {s for ch in chunks for s in (ch.citation().text, ch.citation().article, ch.text_title)}
+    return sorted(found - {""}, key=len, reverse=True)
+
+
+def language_problem(text: str, language: str, quoted: list[str] | tuple[str, ...] = ()) -> str | None:
+    """None if the text is in `language`. Arabic citations inside a French or English answer are allowed, and
+    so are the `quoted` citation strings of the passages it cites, whatever their language."""
+    for q in quoted:
+        text = text.replace(q, " ")
     if language == "ar":
         arabic, latin = len(_ARABIC.findall(text)), len(_LATIN.findall(text))
         if arabic + latin >= _MIN_LETTERS_FOR_LANGUAGE and arabic < latin:

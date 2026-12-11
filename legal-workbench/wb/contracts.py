@@ -58,7 +58,12 @@ class Task(_Model):
 # --------------------------------------------------------------------------- Team 2 chunks
 
 
-ChunkKind = Literal["article", "preamble", "individual", "table", "annex"]
+ChunkKind = Literal["article", "preamble", "individual", "table", "annex", "annex_article", "body"]
+# annex_article: an article inside an annex (a model contract, a regulation attached to a decree)
+# body: a text without articles, e.g. a correction notice (rectificatif)
+
+# Legal status values Team 2 computes on the reference date (rag/retrieval.py)
+IN_FORCE_UNCHANGED = "no_change_recorded"
 
 _PART_IN_ID = re.compile(r"-P(\d+)$")
 
@@ -85,7 +90,7 @@ class Chunk(BaseModel):
     text_year: int | None = None
 
     # where it sits inside the text
-    article: str | None = None       # "1", "12"; only for kind == "article"
+    article: str | None = None       # "1", "12"; for kind "article" and "annex_article"
     part: int | None = None          # part / parts when an article is split
     parts: int | None = None
     heading: str | None = None       # e.g. "جدول 1"
@@ -95,10 +100,17 @@ class Chunk(BaseModel):
     # Journal Officiel provenance
     issue_year: int
     issue_no: int
-    issue_date: str                  # ISO date
+    issue_date: str | None = None    # ISO date; missing in part of the Arabic edition
     pages: list[int] = []
     section: str | None = None
     ministry: str | None = None
+
+    # legal status on the reference date, computed by Team 2 from relations.jsonl (full collection only)
+    status: str | None = None        # "no_change_recorded", "amended", "repealed", "partially_repealed",
+                                     # "not_yet_effective", "unknown"; None = not computed (sample file)
+    changed_by: list[dict[str, Any]] = []   # {action, by, by_article, articles, effective, evidence}
+    pending: list[dict[str, Any]] = []      # changes published but not yet in force, same shape
+    status_notes: list[str] = []
 
     # --- convenience views used by tools and citations (not sent by Team 2) ---
     @property
@@ -126,15 +138,49 @@ class Chunk(BaseModel):
             text = self.text_title.split("،")[0].split(",")[0].strip()   # "قرار مؤرّخ في ... سنة 2026"
         if self.kind == "article" and self.article:
             article = f"المادة {self.article}" if self.lang == "ar" else f"Article {self.article}"
+        elif self.kind == "annex_article" and self.article:
+            article = f"الملحق {self.annex}، المادة {self.article}" if self.lang == "ar" else \
+                f"Annexe {self.annex}, article {self.article}"
         elif self.kind == "annex" and self.annex is not None:
             article = f"الملحق {self.annex}" if self.lang == "ar" else f"Annexe {self.annex}"
         elif self.kind == "table":
             article = self.heading or (f"جدول {self.table}" if self.lang == "ar" else f"Tableau {self.table}")
         elif self.kind == "preamble":
             article = "الديباجة" if self.lang == "ar" else "Préambule"
-        else:                         # individual decrees have no article
+        else:                         # individual decisions and texts without articles: the text alone
             article = ""
         return Citation(text=text, article=article)
+
+    def status_summary(self, max_changes: int = 3) -> str | None:
+        """The legal status in one line for the Executor and the Judge; None when no change is recorded.
+
+        Each change names the article that made it and the passage ID that proves it, in this chunk's
+        language when that edition has it, so the model can open and cite it.
+        """
+        if self.status in (None, IN_FORCE_UNCHANGED) and not self.pending:
+            return None
+        parts = [self.status or IN_FORCE_UNCHANGED]
+        for label, changes in (("", self.changed_by), ("pending: ", self.pending)):
+            lines = list(dict.fromkeys(_change_line(change, self.lang) for change in changes))
+            parts += [label + line for line in lines[:max_changes]]
+            if len(lines) > max_changes:
+                parts.append(f"{label}and {len(lines) - max_changes} more")
+        return "; ".join(parts + self.status_notes)
+
+
+def _change_line(change: dict[str, Any], lang: str) -> str:
+    """{"action": "amends", "by": "decret-executif/25-311", "by_article": "3", "effective": "2025-12-07",
+    "evidence": {"fr": "JO-FR-...-A3"}} -> "amends: decret-executif/25-311 art. 3, from 2025-12-07 (JO-FR-...-A3)"."""
+    line = f"{change.get('action', 'changed')}: {change.get('by', '?')}"
+    if change.get("by_article"):
+        line += f" art. {change['by_article']}"
+    if change.get("articles"):
+        line += f" (articles {', '.join(map(str, change['articles']))})"
+    if change.get("effective"):
+        line += f", from {change['effective']}"
+    evidence = change.get("evidence") or {}
+    passage = evidence.get(lang) or next(iter(evidence.values()), None)
+    return line + (f" ({passage})" if passage else "")
 
 
 @runtime_checkable

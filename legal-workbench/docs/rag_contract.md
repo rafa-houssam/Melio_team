@@ -1,7 +1,7 @@
 # RAG contract between Team 1 and Team 2
 
 Owner: Developer B. Any change of shape is announced to Team 2 before it is merged.
-Status: **draft** — built from Team 2's sample (`data/chunks_ar.jsonl`, 2026-12-11). Questions Q6, Q7 and F1–F5 in `docs/questions.md` are still open.
+Status: built from Team 2's sample (`data/chunks_ar.jsonl`), then checked on their full collection (2026-12-11): all 151,042 passages of `rag/out/chunks_{fr,ar}.enriched.jsonl` validate against `Chunk`.
 
 ## 1. Chunk format (what Team 2 sends)
 
@@ -10,7 +10,7 @@ One JSON object per chunk. `wb/contracts.py::Chunk` reads these field names dire
 | Field | Type | Required | Used for |
 | --- | --- | --- | --- |
 | `id` | string, `[A-Za-z0-9_\-:.]{1,128}`, stable until the competition | yes | passage ID in `answers.json` |
-| `kind` | `article` \| `preamble` \| `individual` \| `table` \| `annex` | yes | citation shape, grouping |
+| `kind` | `article` \| `preamble` \| `individual` \| `table` \| `annex` \| `annex_article` (article inside an annex) \| `body` (text without articles) | yes | citation shape, grouping |
 | `lang` | `ar` \| `fr` | yes | language checks |
 | `text` | string | yes | evidence shown to the Executor and the Judge |
 | `embed_text` | string | no | keyword search (title + heading + text) |
@@ -18,16 +18,18 @@ One JSON object per chunk. `wb/contracts.py::Chunk` reads these field names dire
 | `text_type` | string (`مرسوم تنفيذي`, `décret exécutif`, ...) | yes | citation |
 | `text_number` | string (`26-107`) or null | no | citation, `verify_legal_reference` |
 | `text_title` | string | yes | citation when `text_number` is null |
-| `article` | string (`"1"`, `"12"`) | for `kind=article` | citation, article lookup |
+| `article` | string (`"1"`, `"12"`) | for `kind=article` and `annex_article` | citation, article lookup |
 | `part`, `parts` | int | when an article is split | reading order |
 | `annex`, `table`, `heading` | int / int / string | for annexes and tables | citation, grouping |
-| `issue_year`, `issue_no`, `issue_date`, `pages` | int / int / ISO date / int[] | yes | provenance |
+| `issue_year`, `issue_no`, `pages` | int / int / int[] | yes | provenance |
+| `issue_date` | ISO date | no (missing in part of the Arabic edition) | provenance |
+| `status`, `changed_by`, `pending`, `status_notes` | legal status on the reference date | no (computed by `retrieval.py`) | `legal_status` shown to the Executor and the Judge |
 
 Citations are built only from `text_type`, `text_number`, `text_title`, `article`, `annex`, `table`, `heading` (`Chunk.citation()`).
 
 ## 2. Search (what Team 1 calls)
 
-Team 1 needs exactly one operation. In file mode (`rag.mode: file`, the default) it runs locally as BM25 over `embed_text`. In HTTP mode (`rag.mode: http`, `wb/rag_client.py::HTTPRAGClient`) Team 1 expects:
+Team 1 needs exactly one operation. In collection mode (`rag.mode: collection`, used by `config/competition.yaml`) the workbench loads Team 2's `rag/retrieval.py` in-process (`wb/collection.py`): hybrid search over the full indexed collection, `language` "ar" searching the Arabic edition and "fr"/"en" the French one, and every tool reaching all 151,042 passages. In file mode (`rag.mode: file`, `config.yaml`, for tests and CI) it runs locally as BM25 over the sample's `embed_text`. In HTTP mode (`rag.mode: http`, `wb/rag_client.py::HTTPRAGClient`) Team 1 expects:
 
 ```
 POST {RAG_BASE_URL}/search

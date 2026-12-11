@@ -55,7 +55,7 @@ Tests are in `tests/`; run `pytest -q -m "not live"` (offline) and `pytest -m li
 
 ## Tests
 
-- [~] **Full suite with `rag.mode: file`** passes (offline suite, CI). **With `rag.mode: http` against Team 2 staging:** open (adapter tested against a mocked server only).
+- [~] **Full suite with `rag.mode: file`** passes (offline suite, CI). **With `rag.mode: collection`** (full index): `tests/test_collection.py` and the 27 dev tasks in mock mode pass; real-model evaluation open. **With `rag.mode: http` against Team 2 staging:** open (adapter tested against a mocked server only).
 
 ## Integration
 

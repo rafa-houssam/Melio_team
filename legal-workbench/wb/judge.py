@@ -176,11 +176,13 @@ class LLMJudge:
             if not (result.refused or c.id in cited):
                 continue
             room = min(self.max_passage_chars, self.max_passages_chars - used)
-            if room <= 200:
-                passages.append({"chunk_id": c.id, "citation": c.citation().model_dump(), "text": "[omitted: size]"})
-                continue
-            passages.append({"chunk_id": c.id, "citation": c.citation().model_dump(), "text": _cut(c.text, room)})
-            used += min(len(c.text), room)
+            fits = room > 200
+            passage = {"chunk_id": c.id, "citation": c.citation().model_dump(),
+                       "text": _cut(c.text, room) if fits else "[omitted: size]"}
+            if status := c.status_summary():
+                passage["legal_status"] = status
+            passages.append(passage)
+            used += min(len(c.text), room) if fits else 0
         mentioned = sorted({ref for text in [result.answer_text, *(c.text for c in result.claims)]
                             for ref in UNIT_REF.findall(text)})
         cited_units = {ref: _cut(str((units or {}).get(ref, {}).get("text", "[unknown unit]")), self.max_unit_chars)

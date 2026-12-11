@@ -1,8 +1,10 @@
-"""Adapter from Team 2 (HTTP / python function / chunks file) to the RAGClient protocol.
+"""Adapter from Team 2 to the RAGClient protocol: full collection, HTTP, python function or chunks file.
 
 Owner: Developer B.
 
-Iteration 1 ships the file mode: BM25 over Team 2's chunks file. The HTTP mode is Iteration 7.
+Modes (rag.mode): collection = Team 2's full indexed collection in-process (wb/collection.py), the one to
+compete with; file = keyword search over a chunks file (the sample, for tests and CI); http and python =
+Team 2 as a service or as a plain function.
 """
 
 from __future__ import annotations
@@ -225,14 +227,20 @@ def wrap(inner: RAGClient, cfg: dict[str, Any]) -> RAGClient:
 
 
 def make_rag_client(cfg: dict[str, Any], store: FileChunkStore | None = None) -> tuple[RAGClient, FileChunkStore]:
-    """Build the RAG client named by `rag.mode` (file | http | python), wrapped with retry + cache, plus the
-    local chunk store. In http / python mode the store starts from chunks_path if that file exists and
-    grows with every chunk Team 2 returns."""
+    """Build the RAG client named by `rag.mode` (collection | file | http | python), wrapped with retry + cache,
+    plus the local chunk store. In collection mode the store reaches the whole collection; in http / python
+    mode it starts from chunks_path if that file exists and grows with every chunk Team 2 returns."""
     rag = cfg["rag"]
     mode = rag.get("mode", "file")
+    if mode == "collection":
+        from wb.collection import Collection, CollectionStore
+
+        collection = Collection(_path(rag.get("collection_dir", "../rag")), as_of=rag.get("as_of"))
+        collection.warmup()
+        store = store or CollectionStore(collection)
+        return wrap(PythonRAGClient(collection.search, store), cfg), store
     if store is None:
-        path = Path(rag["chunks_path"])
-        path = path if path.is_absolute() else ROOT / path
+        path = _path(rag["chunks_path"])
         store = FileChunkStore(path) if mode == "file" or path.exists() else FileChunkStore()
     base: RAGClient
     if mode == "file":
@@ -248,8 +256,14 @@ def make_rag_client(cfg: dict[str, Any], store: FileChunkStore | None = None) ->
         module_name, _, attr = str(rag["python_callable"]).partition(":")
         base = PythonRAGClient(getattr(importlib.import_module(module_name), attr), store)
     else:
-        raise ValueError(f"unknown rag.mode {mode!r}: use file, http or python")
+        raise ValueError(f"unknown rag.mode {mode!r}: use collection, file, http or python")
     return wrap(base, cfg), store
+
+
+def _path(value: str | Path) -> Path:
+    """A config path: absolute, or relative to the workbench folder."""
+    path = Path(value)
+    return path if path.is_absolute() else ROOT / path
 
 
 # --------------------------------------------------------------------------- optional Team 2 document parser

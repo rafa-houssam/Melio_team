@@ -7,7 +7,7 @@ workbench stops starting new work at **42 minutes** (`runner.cutoff_s` = 2 520 s
 
 1. `git checkout v1.0` (after the tag exists), then `python -m venv .venv` and `.venv/Scripts/pip install -e ".[dev]"` (Linux/macOS: `.venv/bin/...`).
 2. Copy `.env.example` to `.env` and fill `LLM_BASE_URL` and `LLM_API_KEY`. Fill `RAG_BASE_URL` only if Team 2 serves search over HTTP. Never commit `.env`.
-3. In `config/competition.yaml`, set `rag.mode` to what Team 2 confirmed: `file` (their chunks file at `rag.chunks_path`), `http`, or `python`. Nothing else changes after the code freeze.
+3. `config/competition.yaml` uses `rag.mode: collection`: Team 2's data files must be in `../rag/out/` and the index built once (`cd ../rag; python pipeline.py embed`, about 18 min on a GPU). Loading takes about 20 s at the start of the run. Nothing else changes after the code freeze.
 4. Pre-flight, all must pass:
    ```
    pytest -q -m "not live"                          # offline suite, about 10 s

@@ -1,6 +1,6 @@
 # Release configuration for the competition run (v1.0). Frozen at code freeze: change only with both
 # developers and a full rehearsal. Same keys as ../config.yaml (tests/test_drills.py checks it).
-# Before the run: set rag.mode (file | http) to what Team 2 confirmed, and fill .env.
+# rag.mode is collection: Team 2's full index, built once in ../rag with `python pipeline.py embed`. Fill .env.
 # All tunables live here. Environment variables override with WB_<SECTION>_<KEY>, e.g. WB_GATE_MAX_CORRECTIONS=1
 
 llm:
@@ -33,7 +33,9 @@ runner:
   cutoff_s: 2520                      # stop starting work at 42 minutes, write everything
 
 rag:
-  mode: file                          # file | http | python
+  mode: collection                    # collection (full index) | file (sample) | http | python
+  collection_dir: ../rag              # mode collection: Team 2's rag/ folder, with out/ and out/index/ built
+  as_of: null                         # legal status date; null = Team 2's reference date (2026-11-30)
   chunks_path: data/chunks_ar.jsonl
   http_base_url_env: RAG_BASE_URL
   http_api_key_env: RAG_API_KEY       # optional bearer token
