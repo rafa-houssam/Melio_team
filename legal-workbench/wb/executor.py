@@ -107,6 +107,8 @@ class StubExecutor:
 
 PROPOSAL_LABEL: dict[Language, str] = dict(validation.PROPOSAL_LABEL)  # type: ignore[arg-type]
 MAX_TOOL_MESSAGE_CHARS = 12000
+NO_MORE_TOOLS = ("No more tool calls are available. Reply now with the final JSON object only, using the evidence "
+                 "you already have. If it does not support an answer, refuse.")
 MAX_PRESEGMENTED = 3          # attachments segmented before the first model call
 MAX_INDEXED_UNITS = 60
 UNIT_PREVIEW_CHARS = 90
@@ -181,13 +183,15 @@ class LLMSession:
     # ------------------------------------------------------------------ loop
 
     async def _loop(self, attempt: int, addressed_required: bool) -> ExecutorResult:
+        """Tool steps until the model answers. When the steps or the tool calls run out, the model is told to
+        answer from the evidence it already has: the answer is then validated and judged like any other."""
         schemas = self.registry.schemas()
-        problem = ""
+        problem, closed = "", False
         for step in range(self.max_steps):
-            last = step == self.max_steps - 1
-            if last:
-                self.messages.append({"role": "user", "content": "No more tool calls. Reply now with the final "
-                                      "JSON object only."})
+            last = step == self.max_steps - 1 or self.registry.remaining == 0
+            if last and not closed:
+                closed = True
+                self.messages.append({"role": "user", "content": NO_MORE_TOOLS})
             with usage_label("executor"):
                 reply = await self.llm.chat(self.model, self.messages, tools=None if last else schemas,
                                             temperature=self.temperature, max_tokens=self.max_tokens)
@@ -207,10 +211,18 @@ class LLMSession:
         raise ExecutorFailed(f"no usable final answer after {self.max_steps} steps: {problem}")
 
     async def _run_tools(self, reply: dict[str, Any], calls: list[dict[str, Any]]) -> None:
+        """Runs the calls that fit under the cap; the others get a tool_limit_reached reply, so every call
+        the model made is answered."""
         self.messages.append({"role": "assistant", "content": reply.get("content") or "", "tool_calls": calls})
-        payloads = await asyncio.gather(*(
-            self.registry.call(c.get("function", {}).get("name", ""), c.get("function", {}).get("arguments"))
-            for c in calls))
+        allowed = self.registry.remaining
+
+        async def run(i: int, call: dict[str, Any]) -> dict[str, Any]:
+            if i >= allowed:
+                return {"error": "tool_limit_reached", "message": "Tool-call cap reached: this call was not run."}
+            fn = call.get("function", {})
+            return await self.registry.call(fn.get("name", ""), fn.get("arguments"))
+
+        payloads = await asyncio.gather(*(run(i, c) for i, c in enumerate(calls)))
         for call, payload in zip(calls, payloads, strict=True):
             content = json.dumps(payload, ensure_ascii=False)
             if len(content) > MAX_TOOL_MESSAGE_CHARS:

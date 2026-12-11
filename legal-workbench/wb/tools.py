@@ -50,7 +50,8 @@ class ToolError(Exception):
 
 
 class ToolCallLimitExceeded(Exception):
-    """The per-attempt tool-call cap was reached. The Executor maps it to EXECUTOR_LIMIT."""
+    """A call was made past the per-attempt tool-call cap. The LLM Executor checks `remaining` and never gets
+    here; the gate maps it to EXECUTOR_LIMIT."""
 
 
 CONTEXT_PARTS = 7   # get_article_context returns at most this many parts, around the one asked for
@@ -329,6 +330,10 @@ class ToolRegistry:
 
     def new_attempt(self) -> None:
         self.calls = 0
+
+    @property
+    def remaining(self) -> int:
+        return max(0, self.max_calls - self.calls)
 
     async def call(self, name: str, arguments: str | dict[str, Any] | None) -> dict[str, Any]:
         if self.calls >= self.max_calls:

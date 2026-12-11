@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Any
 
@@ -94,15 +95,30 @@ async def test_parallel_tool_calls_in_one_step(store, rag) -> None:
     assert result.claims[0].chunk_ids == ["JO-AR-2026-017-T01-A1"]
 
 
-async def test_tool_cap_stops_a_looping_model(store, rag) -> None:
-    def loop_forever(model, messages, tools):
-        return tool_calls(*(tool_call("search_legal_corpus", {"query": f"q{i}", "language": "ar"}, f"c{i}")
-                            for i in range(4)))
+async def test_tool_cap_forces_a_final_answer_from_the_evidence_gathered(store, rag) -> None:
+    def search_until_forbidden(model, messages, tools):
+        if tools:
+            return tool_calls(*(tool_call("search_legal_corpus", {"query": "المحطات", "language": "ar"}, f"c{i}-{len(messages)}")
+                                for i in range(4)))
+        return search_then_answer(model, messages, tools)
 
-    session = LLMExecutor(store, rag, _llm(loop_forever), _cfg(max_steps=6, max_tool_calls=10)).open_session(
-        make_task(question=Q))
+    llm = _llm(search_until_forbidden)
+    session = LLMExecutor(store, rag, llm, _cfg(max_steps=6, max_tool_calls=10)).open_session(make_task(question=Q))
+    result = await session.run()                         # 1 extract_requirements + 9 searches, then no tools
+    assert not result.refused and session.registry.calls == 10
+    assert llm.calls[-1].tools is None
+    replies = [m for m in session.messages if m["role"] == "tool"]
+    assert len(replies) == 12 and sum("tool_limit_reached" in m["content"] for m in replies) == 3
+    asked = {c["id"] for m in session.messages if m["role"] == "assistant" for c in m.get("tool_calls") or []}
+    assert {m["tool_call_id"] for m in replies} == asked          # every call the model made got a reply
+
+
+def test_calls_past_the_cap_still_raise_in_the_registry(store, rag) -> None:
+    from wb.tools import ToolContext, ToolRegistry
+
+    registry = ToolRegistry(ToolContext(task=make_task(question=Q), store=store, rag=rag, evidence={}), max_calls=0)
     with pytest.raises(ToolCallLimitExceeded):
-        await session.run()
+        asyncio.run(registry.call("search_legal_corpus", {"query": "x", "language": "ar"}))
 
 
 async def test_step_cap_forces_a_final_answer_without_tools(store, rag) -> None:
