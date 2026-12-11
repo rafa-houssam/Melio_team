@@ -161,6 +161,12 @@ def role_credentials(cfg: dict[str, Any], role: str) -> tuple[str, str]:
                               (f"{prefix}API_KEY or {llm['api_key_env']}", key)) if not v]
     if missing:
         raise LLMUnavailable(f"no credentials for the {role} model: set {' and '.join(missing)} (see .env.example)")
+    if not base_url.startswith(("http://", "https://")):
+        source = prefix + "BASE_URL" if _env(prefix + "BASE_URL") else llm["base_url_env"]
+        hint = " It looks like a model name: model names go in config.yaml, not in .env." if "/" in base_url and \
+            "." not in base_url.split("/")[0] else ""
+        raise LLMUnavailable(f"{source}={base_url!r} is not a URL: use the provider's address, e.g. "
+                             f"https://api.provider.example/v1.{hint}")
     return base_url, key
 
 

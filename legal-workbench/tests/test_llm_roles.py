@@ -69,3 +69,11 @@ async def test_each_model_is_called_with_its_own_key(env) -> None:
                     (cfg["llm"]["judge_model"], "shared", "Bearer judge-key"),
                     (cfg["llm"]["fast_model"], "other", "Bearer fast-key")]
     await llm.aclose()
+
+
+def test_a_model_name_in_base_url_is_explained(env) -> None:
+    env.setenv("LLM_API_KEY", "k")
+    env.setenv("LLM_BASE_URL", "https://shared/v1")
+    env.setenv("LLM_JUDGE_BASE_URL", "google/gemma-4-31B")
+    with pytest.raises(LLMUnavailable, match="LLM_JUDGE_BASE_URL.*model name"):
+        role_credentials(load_config(), "judge")
