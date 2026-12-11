@@ -22,7 +22,7 @@ from wb.budget import executor_limits
 from wb.chunks import FileChunkStore
 from wb.contracts import Chunk, Claim, ExecutorResult, Feedback, Issue, Language, RAGClient, Task
 from wb.guardrails import CANARY
-from wb.llm import LANGUAGE_NAMES, ChatClient, LLMBadOutput, load_prompt, parse_json_object
+from wb.llm import LANGUAGE_NAMES, ChatClient, LLMBadOutput, load_prompt, parse_json_object, usage_label
 from wb.rag_client import make_parser
 from wb.tools import ToolContext, ToolRegistry
 
@@ -188,8 +188,9 @@ class LLMSession:
             if last:
                 self.messages.append({"role": "user", "content": "No more tool calls. Reply now with the final "
                                       "JSON object only."})
-            reply = await self.llm.chat(self.model, self.messages, tools=None if last else schemas,
-                                        temperature=self.temperature, max_tokens=self.max_tokens)
+            with usage_label("executor"):
+                reply = await self.llm.chat(self.model, self.messages, tools=None if last else schemas,
+                                            temperature=self.temperature, max_tokens=self.max_tokens)
             self.steps_used += 1
             calls = reply.get("tool_calls") or []
             if calls and not last:

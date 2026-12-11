@@ -15,11 +15,13 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import logging
 import sys
+from pathlib import Path
 
 from wb.config import load_config
-from wb.llm import LLMUnavailable
+from wb.llm import USAGE, LLMUnavailable
 from wb.runner import mock_deps, real_deps, run_all
 from wb.trace import new_run_dir
 
@@ -74,7 +76,24 @@ def main(argv: list[str] | None = None) -> int:
           + (f", {report.reused} reused from the checkpoint" if report.reused else ""), file=sys.stderr)
     for problem in report.problems:
         print(f"PROBLEM {problem}", file=sys.stderr)
+    report_usage(trace_dir)
     return 1 if report.problems else 0
+
+
+def report_usage(trace_dir: Path | None) -> None:
+    """Tokens per agent and tool: printed, and written to <trace_dir>/usage.json. Nothing in mock mode."""
+    rows = USAGE.report()
+    if len(rows) == 1:
+        return
+    print(f"\n{'tokens by component':<34}{'model':<26}{'calls':>7}{'input':>11}{'output':>10}{'total':>11}",
+          file=sys.stderr)
+    for r in rows:
+        print(f"{r['label']:<34}{r['model']:<26}{r['calls']:>7}{r['prompt_tokens']:>11,}{r['completion_tokens']:>10,}"
+              f"{r['total_tokens']:>11,}", file=sys.stderr)
+    if rows[-1]["calls_without_usage"]:
+        print(f"({rows[-1]['calls_without_usage']} calls returned no usage: not counted)", file=sys.stderr)
+    if trace_dir is not None:
+        (Path(trace_dir) / "usage.json").write_text(json.dumps(rows, indent=1), encoding="utf-8")
 
 
 if __name__ == "__main__":

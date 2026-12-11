@@ -4,6 +4,9 @@
 
 Per task: refusal correct; for answered tasks, at least one expected text cited (recall) and the share of
 citations that belong to an expected text (precision); answer language; error code when a trace is given.
+When the key lists `articles`: whether a cited article matches one (citation_article, what the jury scores) and
+whether a passage of that article was used (passage_article). Texts are read from the citations and from the
+passage IDs, so the scorer works on the full collection as on the sample.
 Prints a table per task kind and an overall line; --json writes the numbers for comparisons between runs.
 """
 
@@ -11,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from collections import defaultdict
 from pathlib import Path
@@ -22,6 +26,9 @@ sys.path.insert(0, str(ROOT))
 from wb.chunks import FileChunkStore
 from wb.config import load_config
 from wb.ingest import detect_language
+from wb.textnorm import normalize_article
+
+_PASSAGE = re.compile(r"^(JO-[A-Z]{2}-\d{4}-\d{3}-T\d+)(?:-A(\w+?))?(?:-P\d+)?$")
 
 
 def citation_index(store: FileChunkStore) -> dict[str, str]:
@@ -40,10 +47,16 @@ def score(answers: list[dict[str, Any]], expected: dict[str, dict[str, Any]], in
             rows.append({**row, "refusal_ok": False, "ok": False})
             continue
         row["refusal_ok"] = ans["refused"] == exp["refused"]
-        cited = {index.get(c["text"], "?") for c in ans.get("citations", [])}
+        used = [m.groups() for p in ans.get("passages", []) if (m := _PASSAGE.match(p))]
+        cited = {index[c["text"]] for c in ans.get("citations", []) if c["text"] in index} | {t for t, _ in used}
         if not exp["refused"] and exp["texts"]:
             row["recall"] = bool(cited & set(exp["texts"]))
             row["precision"] = (len([t for t in cited if t in exp["texts"]]) / len(cited)) if cited else 0.0
+        if not exp["refused"] and exp.get("articles") and not ans["refused"]:
+            want = {normalize_article(a) for a in exp["articles"]}
+            row["citation_article"] = any(normalize_article(c.get("article") or "") in want
+                                          for c in ans.get("citations", []))
+            row["passage_article"] = any(t in exp["texts"] and a and normalize_article(a) in want for t, a in used)
         if not ans["refused"]:
             row["language_ok"] = _language(ans["answer"]) == exp["language"]
         if errors is not None and exp.get("error"):
@@ -75,6 +88,8 @@ def _summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
                    "refusal": _rate([r["refusal_ok"] for r in rs]),
                    "recall": _rate([r["recall"] for r in rs if "recall" in r]),
                    "precision": _rate([r["precision"] for r in rs if "precision" in r]),
+                   "cit_article": _rate([r["citation_article"] for r in rs if "citation_article" in r]),
+                   "used_article": _rate([r["passage_article"] for r in rs if "passage_article" in r]),
                    "language": _rate([r["language_ok"] for r in rs if "language_ok" in r]),
                    "error_code": _rate([r["error_ok"] for r in rs if "error_ok" in r])}
             for kind, rs in sorted(groups.items(), key=lambda kv: (kv[0] == "ALL", kv[0]))}
@@ -104,10 +119,10 @@ def main(argv: list[str] | None = None) -> int:
     errors = _errors_from_trace(Path(args.trace)) if args.trace else None
     result = score(answers, expected, index, errors)
 
-    cols = ("n", "ok", "refusal", "recall", "precision", "language", "error_code")
-    print(f"{'kind':<14}" + "".join(f"{c:>11}" for c in cols))
+    cols = ("n", "ok", "refusal", "recall", "precision", "cit_article", "used_article", "language", "error_code")
+    print(f"{'kind':<14}" + "".join(f"{c:>13}" for c in cols))
     for kind, s in result["summary"].items():
-        print(f"{kind:<14}" + "".join(f"{'-' if s[c] is None else s[c]:>11}" for c in cols))
+        print(f"{kind:<14}" + "".join(f"{'-' if s[c] is None else s[c]:>13}" for c in cols))
     failed = [r["id"] for r in result["rows"] if not r["ok"]]
     print("not ok: " + (", ".join(failed) if failed else "none"))
     if args.json_out:

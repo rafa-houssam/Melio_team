@@ -15,7 +15,15 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from wb.contracts import Chunk, ExecutorResult, Issue, IssueCategory, JudgeError, Task, Verdict
-from wb.llm import LANGUAGE_NAMES, ChatClient, LLMBadOutput, LLMError, load_prompt, parse_json_object
+from wb.llm import (
+    LANGUAGE_NAMES,
+    ChatClient,
+    LLMBadOutput,
+    LLMError,
+    load_prompt,
+    parse_json_object,
+    usage_label,
+)
 from wb.validation import UNIT_REF
 
 # Shorthand steps a script may use instead of a full Verdict.
@@ -205,8 +213,10 @@ class LLMJudge:
         if result.content_hash() != result_hash:
             raise JudgeError("result does not match the hash it was submitted with")
         try:
-            reply = await self.llm.chat(self.model, self.build_messages(task, result, evidence, units),
-                                        temperature=self.temperature, max_tokens=self.max_tokens, json_mode=True)
+            with usage_label("judge"):
+                reply = await self.llm.chat(self.model, self.build_messages(task, result, evidence, units),
+                                            temperature=self.temperature, max_tokens=self.max_tokens,
+                                            json_mode=True)
         except LLMError as exc:
             raise JudgeError(f"judge model failed: {exc}") from exc
         return parse_verdict(reply.get("content"), result_hash)

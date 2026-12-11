@@ -85,6 +85,7 @@ class TaskTrace:
     verdicts: list[str] = field(default_factory=list)          # APPROVED / REJECTED / judge error text
     corrections_used: int = 0
     error: ErrorCode | None = None
+    error_message: str = ""                                    # what failed, e.g. the provider's reply
     feedback: list[list[str]] = field(default_factory=list)    # issue ids sent back, per correction
     started_at: float = 0.0
     duration_s: float = 0.0
@@ -109,6 +110,7 @@ async def process(task: Task, deps: GateDeps, trace: TaskTrace | None = None) ->
         if sm.state not in (TaskState.FAILED, TaskState.REFUSED, TaskState.COMPLETED):
             sm.to(TaskState.FAILED)
         trace.error = exc.code
+        trace.error_message = str(exc)[:500]
         return TaskError(id=task.id, code=exc.code, message=str(exc))
     finally:
         trace.states = list(sm.history)

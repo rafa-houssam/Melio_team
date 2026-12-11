@@ -23,7 +23,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field
 
 from wb.contracts import Chunk, Language, RAGClient
-from wb.llm import LANGUAGE_NAMES, ChatClient, LLMError, chat_json, load_prompt
+from wb.llm import LANGUAGE_NAMES, ChatClient, LLMError, chat_json, load_prompt, usage_label
 from wb.textnorm import normalize
 
 EXAMPLES_PATH = Path(__file__).resolve().parent / "prompts" / "rewrite_examples.json"
@@ -65,7 +65,9 @@ class QueryRewriter:
             return list(self._cache[key])
         self.stats["calls"] += 1
         try:
-            out = await chat_json(self.llm, self.model, self._messages(query, edition), _Rewrites, max_tokens=600)
+            with usage_label("rewriter"):
+                out = await chat_json(self.llm, self.model, self._messages(query, edition), _Rewrites,
+                                      max_tokens=600)
         except LLMError:
             self.stats["failed"] += 1
             return []                    # not cached: the next search may get a rewrite

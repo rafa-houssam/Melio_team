@@ -7,7 +7,9 @@ llm:
   judge_model: google/gemma-4-31B
   fast_model: Qwen/Qwen3.5-9B
   request_timeout_s: 60
-  max_retries: 2                      # only on 429 / 5xx / network errors
+  max_retries: 2                      # on 5xx / network errors
+  tokens_per_minute: null             # per key: calls wait rather than exceed it (null = no pacing; set to the provider's limit per key)
+  rate_limit_retries: 5               # on HTTP 429, waiting Retry-After (or 2, 4, 8... s, at most 30 s)
   temperature_executor: 0.2
   temperature_judge: 0.0
 

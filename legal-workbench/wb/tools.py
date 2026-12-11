@@ -30,7 +30,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from wb.chunks import FileChunkStore
 from wb.contracts import Attachment, Chunk, Language, RAGClient, Task
-from wb.llm import ChatClient
+from wb.llm import ChatClient, usage_label
 from wb.textnorm import normalize, normalize_article, normalize_text_number
 
 CHUNK_ID_PATTERN = r"^[A-Za-z0-9_\-:.]{1,128}$"
@@ -339,7 +339,8 @@ class ToolRegistry:
             if spec is None:
                 raise ToolError("unknown_tool", f"Unknown tool {name!r}. Available: {', '.join(self.tools)}.")
             args = spec.args.model_validate(_parse_arguments(arguments))
-            payload = await spec.fn(self.ctx, args)
+            with usage_label(f"tool:{name}"):
+                payload = await spec.fn(self.ctx, args)
         except ToolError as exc:
             self.log.append(ToolCallRecord(name, arguments, ok=False, error=exc.code))
             return {"error": exc.code, "message": exc.message}
