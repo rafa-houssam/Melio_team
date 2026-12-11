@@ -62,6 +62,10 @@ def real_deps(cfg: dict[str, Any], llm: ChatClient | None = None) -> GateDeps:
     """Competition wiring: LLMExecutor + LLMJudge over the configured RAG. Raises LLMUnavailable without keys."""
     rag, store = make_rag_client(cfg)
     llm = llm or make_llm(cfg)
+    if cfg["rag"].get("rewrite"):
+        from wb.rewrite import QueryRewriter, RewritingRAGClient
+
+        rag = RewritingRAGClient(rag, QueryRewriter(llm, cfg["llm"]["fast_model"]))
     judge = LLMJudge(llm, cfg["llm"]["judge_model"], temperature=cfg["llm"].get("temperature_judge", 0.0))
     return GateDeps(executor=LLMExecutor(store, rag, llm, cfg), judge=judge, cfg=cfg)
 

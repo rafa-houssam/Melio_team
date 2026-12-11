@@ -228,3 +228,11 @@ python scripts/score.py answers.json --trace run/trace.jsonl
 - **Config:** `rag.mode: collection` in `config/competition.yaml`; `config.yaml` stays on the sample (tests, CI).
 - **Checks:** 362 tests pass (16 new, 3 on the real index, skipped where it is not built); ruff clean; the 27 dev tasks in mock mode on the full index give the same outcomes as on the sample, every cited ID exists, Arabic tasks cite the Arabic edition and French and English tasks the French one.
 - **Open:** expected passages in `dev/expected_dev.json` still point at the sample; real-model evaluation; Arabic numbers reversed for 2020 to mid-2024 (Team 2 chunker), so `verify_legal_reference` finds those texts by number in the French edition only.
+
+## Query rewriter (2026-12-11)
+
+- **What:** every search is also run rewritten in the Journal Officiel's style by the fast model, and the results are fused (`wb/rewrite.py`: `QueryRewriter`, `RewritingRAGClient`). One rewriter call per search, so a request with several parts gets one per part (the Executor searches each part); a query mixing subjects is split into at most 3.
+- **Examples:** 7, French, Arabic and English, written from JO n° 10 of 2026 (`samples/`), in `wb/prompts/rewrite_examples.json`: editable without touching code.
+- **Safety:** the original query is always searched too; a rewrite adding a number the query does not contain (text number, article, date) is dropped, since the search puts a named text first; a failed or malformed rewrite leaves the original search alone. Cached across tasks.
+- **Measured** (`scripts/eval_rewrite.py`, 31 held-out questions in `dev/retrieval_eval.json`): passages found in the top 8 go from 71% to 77%, MRR 0.45 to 0.51; English questions gain most (67% to 100%), Arabic is unchanged. About 0.5 s per search. Details in `docs/tuning.md`.
+- **Config:** `rag.rewrite: true` in `config/competition.yaml`, false in `config.yaml` (tests, mock mode). 12 new tests; 374 pass.

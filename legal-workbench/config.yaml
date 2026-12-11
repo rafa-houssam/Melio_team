@@ -33,6 +33,7 @@ rag:
   mode: file                          # collection (full index) | file (sample) | http | python
   collection_dir: ../rag              # mode collection: Team 2's rag/ folder, with out/ and out/index/ built
   as_of: null                         # legal status date; null = Team 2's reference date (2026-11-30)
+  rewrite: false                      # also search each query rewritten in the JO's style (fast model), fused
   chunks_path: data/chunks_ar.jsonl
   http_base_url_env: RAG_BASE_URL
   http_api_key_env: RAG_API_KEY       # optional bearer token
