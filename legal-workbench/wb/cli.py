@@ -1,13 +1,38 @@
 """python -m wb.cli tasks.json -o answers.json
 
 Owner: Developer A.
+
+Iteration 1 runs in mock mode only: StubExecutor (one search, no LLM) and a ScriptedJudge that approves.
 """
 
 from __future__ import annotations
 
-def main() -> None:
-    raise NotImplementedError  # day 1, 11:00-13:00 (A)
+import argparse
+import asyncio
+import logging
+import sys
+
+from wb.runner import run_all
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m wb.cli", description="Team 1 legal workbench")
+    parser.add_argument("tasks", help="path to tasks.json")
+    parser.add_argument("-o", "--output", default="answers.json", help="where to write answers.json")
+    parser.add_argument("-v", "--verbose", action="store_true", help="log every task")
+    args = parser.parse_args(argv)
+
+    logging.basicConfig(level=logging.INFO if args.verbose else logging.WARNING,
+                        format="%(levelname)s %(name)s: %(message)s")
+    print("mode: mock (StubExecutor + approving ScriptedJudge, Iteration 1)", file=sys.stderr)
+
+    report = asyncio.run(run_all(args.tasks, args.output))
+    summary = ", ".join(f"{k}={v}" for k, v in sorted(report.outcomes.items()))
+    print(f"{len(report.answers)} answers written to {args.output} ({summary})", file=sys.stderr)
+    for problem in report.problems:
+        print(f"PROBLEM {problem}", file=sys.stderr)
+    return 1 if report.problems else 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
