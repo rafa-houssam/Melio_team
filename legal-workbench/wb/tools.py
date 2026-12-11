@@ -18,6 +18,7 @@ No tool takes or returns a request type.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from collections.abc import Awaitable, Callable
@@ -69,6 +70,7 @@ class ToolContext:
     strong_model: str = ""
     assess_batch_size: int = 6
     units: dict[str, dict[str, str]] = field(default_factory=dict)   # every unit segment_text produced, by ref
+    parser: Any = None                     # optional Team 2 document parser: async parse(path) -> str
     _attachment_text: dict[str, str] = field(default_factory=dict, repr=False)
 
     def remember(self, chunks: list[Chunk]) -> list[Chunk]:
@@ -163,14 +165,14 @@ async def verify_legal_reference(ctx: ToolContext, args: VerifyReferenceArgs) ->
 
 async def read_attachment(ctx: ToolContext, args: ReadAttachmentArgs) -> dict[str, Any]:
     att = _attachment(ctx.task, args.field)
-    text = _attachment_text(ctx, att)
+    text = await _attachment_text(ctx, att)
     limit = ctx.max_attachment_chars
     return {"field": att.field, "media_type": att.media_type, "chars": len(text),
             "truncated": len(text) > limit, "text": text[:limit]}
 
 
 async def segment_text(ctx: ToolContext, args: SegmentTextArgs) -> dict[str, Any]:
-    text = source_text(ctx, args.source)
+    text = await source_text(ctx, args.source)
     prefix = args.ref or args.source
     units = segment(text, prefix)
     if len(units) <= 1 and len(text) > LLM_SEGMENT_MIN_CHARS and ctx.llm is not None:
@@ -182,11 +184,11 @@ async def segment_text(ctx: ToolContext, args: SegmentTextArgs) -> dict[str, Any
     return {"source": args.source, "units": units}
 
 
-def source_text(ctx: ToolContext, source: str) -> str:
+async def source_text(ctx: ToolContext, source: str) -> str:
     """Text of a request field or of an attachment field."""
     if source in ctx.task.fields:
         return ctx.task.fields[source]
-    return _attachment_text(ctx, _attachment(ctx.task, source))
+    return await _attachment_text(ctx, _attachment(ctx.task, source))
 
 
 class RelatedArticlesArgs(_Args):
@@ -362,9 +364,21 @@ def _attachment(task: Task, field_name: str) -> Attachment:
     raise ToolError("unknown_attachment", f"No attachment field {field_name!r}. Available: {available}.")
 
 
-def _attachment_text(ctx: ToolContext, att: Attachment) -> str:
+async def _attachment_text(ctx: ToolContext, att: Attachment) -> str:
+    """Local parse off the event loop; if it fails and a Team 2 parser is configured, ask it instead."""
     if att.field not in ctx._attachment_text:
-        ctx._attachment_text[att.field] = extract_text(att.path, att.media_type)
+        try:
+            text = await asyncio.to_thread(extract_text, att.path, att.media_type)
+        except ToolError:
+            if ctx.parser is None:
+                raise
+            try:
+                text = await ctx.parser.parse(att.path)
+            except ConnectionError as exc:
+                raise ToolError("attachment_unreadable", "The attachment could not be read.") from exc
+            if len(text.strip()) < 20:
+                raise ToolError("attachment_unreadable", "The attachment has no readable text.") from None
+        ctx._attachment_text[att.field] = text
     return ctx._attachment_text[att.field]
 
 

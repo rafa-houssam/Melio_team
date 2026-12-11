@@ -33,6 +33,10 @@ rag:
   mode: file                          # file | http | python
   chunks_path: data/chunks_ar.jsonl
   http_base_url_env: RAG_BASE_URL
+  http_api_key_env: RAG_API_KEY       # optional bearer token
+  python_callable: null               # mode python: "package.module:function"
+  parse_url_env: RAG_PARSE_URL        # optional Team 2 document parser (fallback for unreadable files)
+  parse_timeout_s: 30
   search_timeout_s: 8
   retries: 2                          # per search, with backoff; then RAG_UNAVAILABLE
   retry_backoff_s: 0.25

@@ -39,7 +39,10 @@ POST {RAG_BASE_URL}/search
 
 - `language` is the language of the query. Team 2 may search both corpora.
 - Empty result: `{"results": []}` with status 200, never an error.
-- Errors: 5xx or a timeout are retried (at most `rag.max_retries`, timeout `rag.search_timeout_s` = 8 s). After that the task fails with `RAG_UNAVAILABLE`. 4xx is not retried.
+- Errors: 5xx, a transport error, a non-JSON body or a timeout are retried (`rag.retries` = 2, with backoff; timeout `rag.search_timeout_s` = 8 s). After that the task fails with `RAG_UNAVAILABLE`. 4xx is not retried (`RAGBadRequest`).
+- Optional auth: `Authorization: Bearer $RAG_API_KEY` when `RAG_API_KEY` is set.
+- Reconciliation (`wb/rag_client.py::reconcile`): a result that does not validate against the chunk format is dropped and counted (`stats['invalid']`); duplicate ids in one response keep the first; every chunk is added to the local store; an id seen earlier with different text keeps the first version and is counted (`stats['conflicts']`).
+- In-process alternative: `rag.mode: python` with `rag.python_callable: "package.module:function"`, called as `fn(query, language, top_k)` and returning chunk dicts (sync or async).
 - Latency target: p95 under 2 s for `top_k` ≤ 10.
 
 Optional, if Team 2 offers it (Q7):
@@ -49,7 +52,7 @@ POST {RAG_PARSE_URL}             multipart/form-data, field "file"
 200 OK  {"text": "<plain text of the document>"}
 ```
 
-Without it, Team 1 parses attachments locally with `pypdf` / `python-docx`.
+Team 1 always parses locally first (`pypdf` / `python-docx`), off the event loop. The Team 2 parser is used only when the local parse fails, for example a scanned PDF without a text layer. It is enabled by setting `RAG_PARSE_URL` (`wb/rag_client.py::HTTPDocumentParser`).
 
 ## 3. Known issues in the sample (follow-ups F1–F5)
 

@@ -23,6 +23,7 @@ from wb.chunks import FileChunkStore
 from wb.contracts import Chunk, Claim, ExecutorResult, Feedback, Issue, Language, RAGClient, Task
 from wb.guardrails import CANARY
 from wb.llm import LANGUAGE_NAMES, ChatClient, LLMBadOutput, load_prompt, parse_json_object
+from wb.rag_client import make_parser
 from wb.tools import ToolContext, ToolRegistry
 
 _ids = itertools.count(1)
@@ -137,7 +138,7 @@ class LLMSession:
     the same plan and evidence."""
 
     def __init__(self, task: Task, store: FileChunkStore, rag: RAGClient, llm: ChatClient, cfg: dict[str, Any],
-                 max_steps: int | None = None, max_tool_calls: int | None = None) -> None:
+                 max_steps: int | None = None, max_tool_calls: int | None = None, parser: Any = None) -> None:
         self.session_id = f"llm-{next(_ids)}"
         self.task = task
         self.llm = llm
@@ -151,7 +152,8 @@ class LLMSession:
         ctx = ToolContext(task=task, store=store, rag=rag, evidence=self.evidence, llm=llm,
                           fast_model=models["fast_model"], strong_model=models["executor_model"],
                           max_attachment_chars=cfg["input"]["max_field_chars"],
-                          assess_batch_size=cfg.get("tools", {}).get("assess_batch_size", 6))
+                          assess_batch_size=cfg.get("tools", {}).get("assess_batch_size", 6),
+                          parser=parser)
         self.registry = ToolRegistry(ctx, max_calls=max_tool_calls or ex["max_tool_calls"])
         self.units = ctx.units
         self.plan: list[str] = []
@@ -279,11 +281,12 @@ class LLMExecutor:
         self.rag = rag
         self.llm = llm
         self.cfg = cfg
+        self.parser = make_parser(cfg)            # one shared client, None unless RAG_PARSE_URL is set
         self.sessions: dict[str, LLMSession] = {}
 
     def open_session(self, task: Task) -> LLMSession:
         max_steps, max_calls = executor_limits(task, self.cfg)
         session = LLMSession(task, self.store, self.rag, self.llm, self.cfg, max_steps=max_steps,
-                             max_tool_calls=max_calls)
+                             max_tool_calls=max_calls, parser=self.parser)
         self.sessions[task.id] = session
         return session

@@ -151,3 +151,23 @@ python scripts/score.py answers.json --trace run/trace.jsonl
 **Tests:** 311 passing, 1 skipped (+13, `tests/test_runtime.py`). They cover the cutoff (slow tasks and queued tasks get `TIME_BUDGET`, every answer is written), kill-and-resume with a torn checkpoint line (5 reused, only the 2 unfinished re-run, checkpoint removed after), a stale checkpoint ignored, leaks blocked, retry/timeout/cache/eviction, an outage mapped to `RAG_UNAVAILABLE`, and **the stress run: 60 mixed tasks with 10% injected RAG faults** (all 60 answers valid; the 40 answerable tasks all complete; the expected refusals and invalid inputs are unchanged).
 
 **How to check resume by hand:** start `python -m wb.cli dev/tasks_dev.json -o answers.json --mode mock`, interrupt it (Ctrl+C), then run the same command with `--resume`.
+
+---
+
+## Iteration 7 — Team 2 integration and profiling
+
+**Dev B — Team 2 adapters** (`wb/rag_client.py`, contract in `legal-workbench/docs/rag_contract.md`)
+- `rag.mode` now accepts `file | http | python`; every mode gets the same retry + cache stack from Iteration 6.
+- `HTTPRAGClient`: `POST {RAG_BASE_URL}/search` with `{"query", "language", "top_k"}`; accepts `{"results": [...]}` or a bare list; optional `Authorization: Bearer $RAG_API_KEY`. A 5xx, transport error, non-JSON body or missing `results` is retried; a 4xx is not (`RAGBadRequest`, mapped to `RAG_UNAVAILABLE` at once). An empty query never reaches the network.
+- `PythonRAGClient`: Team 2 search as an in-process function (`rag.python_callable: "pkg.module:function"`), sync or async.
+- **ID and language reconciliation** (`reconcile`): results are validated against the chunk contract (id pattern, `lang` in ar/fr, required fields). An invalid result is dropped and counted, never guessed. Duplicates are removed. Each chunk is added to the local store, so `get_article_context`, `verify_legal_reference` and `find_related_articles` work on chunks first seen over HTTP. An id that comes back with different text keeps its first version for the whole run (counted as a conflict).
+- **Optional Team 2 document parser** (`HTTPDocumentParser`, `RAG_PARSE_URL`): the local parse runs first, now off the event loop. The remote parser is used only when it fails (scanned PDF), and its failure is reported as `attachment_unreadable`.
+- **Live contract tests** `tests/test_rag_contract.py` (`pytest -m live`, skipped without `RAG_BASE_URL`): valid chunks, `top_k` respected, citations buildable, ids stable between calls, fr/en accepted, p95 latency under 2 s.
+
+**Dev A — profiling and tuning**
+- `scripts/profile_run.py`: runs a tasks file (mock or real, `--repeat N`) or reads an existing `trace.jsonl`, and prints p50 / p95 / max task duration per input-size bucket, tool calls / corrections / attempts per task, and an estimate for a 300-task set at the configured concurrency compared with the cutoff.
+- `legal-workbench/docs/tuning.md`: how to measure, the budget arithmetic (at concurrency 8 a task may average 67 s), the knobs in the order to try them, and what the first real run must confirm (OpenAI-format tool calls from the executor model, JSON verdicts from the judge model).
+
+**Tests:** 326 passing, 5 skipped (+15; skipped = live LLM + 4 live RAG contract tests). `tests/test_team2_adapters.py` runs the HTTP adapter against a mocked server: request shape, auth, bare list, invalid items, the 6 error cases, 4xx not retried while 5xx is, conflicts, Python callable, mode selection, parser fallback on a scanned PDF, sample ids, and the profile arithmetic.
+
+**Not done (needs people or access):** no Team 2 endpoint or real LLM keys were available, so the live tests have never run, and the real-mode profile is still to be measured (`docs/tuning.md` says how).

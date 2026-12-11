@@ -101,7 +101,7 @@ async def extract_facts(ctx: ToolContext, args: ExtractFactsArgs) -> dict[str, A
     if args.source in ctx.units:
         text, ref = ctx.units[args.source]["text"], args.source
     else:
-        text, ref = source_text(ctx, args.source), args.source
+        text, ref = await source_text(ctx, args.source), args.source
     out = await _ask(ctx, 'List the facts stated in the text. Return {"facts": [{"fact": ..., "type": '
                      '"date|party|amount|duration|place|obligation|event|other", "quote": <exact words from the '
                      "text>}]}. Do not add facts that are not written in the text.", _data(text[:12000]), _Facts)
