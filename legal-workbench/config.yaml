@@ -1,0 +1,41 @@
+# All tunables live here. Environment variables override with WB_<SECTION>_<KEY>, e.g. WB_GATE_MAX_CORRECTIONS=1
+
+llm:
+  base_url_env: LLM_BASE_URL          # OpenAI-compatible endpoint of the provider
+  api_key_env: LLM_API_KEY
+  executor_model: Qwen/Qwen3.8-27B
+  judge_model: google/gemma-4-31B
+  fast_model: Qwen/Qwen3.5-9B
+  request_timeout_s: 60
+  max_retries: 2                      # only on 429 / 5xx / network errors
+  temperature_executor: 0.2
+  temperature_judge: 0.0
+
+executor:
+  max_steps: 6                        # LLM reasoning steps per attempt
+  max_tool_calls: 10                  # tool calls per attempt
+  max_output_tokens: 4096
+
+gate:
+  max_corrections: 2                  # 1 initial attempt + up to 2 revisions
+  cycle_timeout_s: 240                # one generate/revise + validate + judge cycle
+  judge_timeout_s: 60
+  judge_transient_retries: 1
+
+runner:
+  concurrency: 8
+  run_budget_s: 2700                  # 45 minutes
+  cutoff_s: 2520                      # stop starting work at 42 minutes, write everything
+
+rag:
+  mode: file                          # file | http | python
+  chunks_path: data/chunks_ar.jsonl
+  http_base_url_env: RAG_BASE_URL
+  search_timeout_s: 8
+  top_k: 8
+
+input:
+  max_field_chars: 20000
+  max_attachment_mb: 20
+  allowed_attachment_types: [".pdf", ".docx", ".txt"]
+  attachment_fields: [document, file, attachment, attachments, pdf]
