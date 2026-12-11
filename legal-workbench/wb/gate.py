@@ -40,6 +40,7 @@ from wb.rag_client import RAGUnavailable
 from wb.tools import ToolCallLimitExceeded
 
 log = logging.getLogger(__name__)
+REJECTED_ANSWER_CHARS = 1500                 # how much of a rejected answer the trace keeps
 
 Validator = Callable[[ExecutorResult, dict[str, Chunk], Task, dict[str, dict[str, str]] | None], list[Issue]]
 
@@ -87,6 +88,7 @@ class TaskTrace:
     error: ErrorCode | None = None
     error_message: str = ""                                    # what failed, e.g. the provider's reply
     feedback: list[list[str]] = field(default_factory=list)    # issue ids sent back, per correction
+    rejections: list[dict[str, Any]] = field(default_factory=list)  # every rejection: source, issues, the answer
     started_at: float = 0.0
     duration_s: float = 0.0
 
@@ -153,6 +155,9 @@ async def _process(task: Task, deps: GateDeps, sm: TaskStateMachine, trace: Task
             feedback = Feedback(source="judge", issues=verdict.issues)
         else:
             feedback = Feedback(source="validation", issues=issues)
+        trace.rejections.append({"source": feedback.source, "refused": frozen.refused,
+                                 "answer": frozen.answer_text[:REJECTED_ANSWER_CHARS],
+                                 "issues": [i.model_dump() for i in feedback.issues]})
 
         if trace.corrections_used >= max_corrections:
             raise _Fail("JUDGE_REJECTION_LIMIT", f"rejected after {max_corrections} corrections")

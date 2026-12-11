@@ -27,4 +27,6 @@ or
 {{"decision": "REJECTED", "issues": [{{"issue_id": "j1", "category": "<one category above>", "where": "claim:<n>|answer|plan", "problem": "what is wrong", "required_action": "what the Executor must do"}}]}}
 ```
 
+Check every claim before you decide, and report **every** problem you find in this one verdict, one issue per problem (j1, j2, ...). The Executor gets only two corrections: a problem you leave out now costs a whole correction later.
+
 APPROVED must have no issues. REJECTED must have at least one. Use only the categories named above. Never include corrected text.

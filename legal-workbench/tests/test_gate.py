@@ -238,6 +238,8 @@ async def test_revision_that_ignores_an_issue_is_sent_back(store, rag) -> None:
     assert isinstance(out, TaskError) and out.code == "JUDGE_REJECTION_LIMIT"
     assert len(deps.judge.calls_for("t1")) == 1               # the ignored issue never reached the Judge again
     assert trace.feedback[1][0].startswith("unaddressed-")
+    assert len(trace.rejections) == trace.corrections_used + 1   # the final rejection is kept too
+    assert all(r["issues"] and r["issues"][0]["problem"] for r in trace.rejections)
 
 
 async def test_llm_unavailable_maps_to_its_code(store, rag) -> None:

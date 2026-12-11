@@ -215,12 +215,12 @@ class LLMSession:
     async def _chat(self, tools: list[dict[str, Any]] | None) -> dict[str, Any]:
         """One model reply. An empty one (no text, no tool call) is asked again. Without tools, an empty reply is
         most likely a tool call the server dropped (finish_reason stop, tokens generated, no text), so the model is
-        first told that tools are gone."""
+        told that tools are gone and asked again in JSON mode, which cannot produce a tool call."""
         for retry in range(1 + EMPTY_REPLY_RETRIES):
             if retry == 1 and tools is None:
                 self.messages.append({"role": "user", "content": TOOLS_UNAVAILABLE})
             with usage_label("executor"):
-                reply = await self.llm.chat(self.model, self.messages, tools=tools,
+                reply = await self.llm.chat(self.model, self.messages, tools=tools, json_mode=retry > 0 and tools is None,
                                             temperature=self.temperature, max_tokens=self.max_tokens)
             if reply.get("content") or reply.get("tool_calls"):
                 break
