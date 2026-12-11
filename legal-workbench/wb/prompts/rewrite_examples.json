@@ -1,5 +1,5 @@
 {
-  "_note": "Few-shot examples for the query rewriter (wb/rewrite.py). Written from JO n° 10 of 2026 (samples/f2026010.pdf, samples/A2026010.pdf). 'language' is the edition searched (an English query is rewritten in French). The rewrites keep the Journal Officiel's wording but never its facts (no deadline, amount or number the question does not give). Keep the retrieval test questions (dev/retrieval_eval.json) on other texts, or the measurement is flattered.",
+  "_note": "Few-shot examples for the query rewriter (wb/rewrite.py). Written from JO n° 10 of 2026 (passages JO-FR-2026-010-* and JO-AR-2026-010-* of the collection). 'language' is the edition searched (an English query is rewritten in French). The rewrites keep the Journal Officiel's wording but never its facts (no deadline, amount or number the question does not give). Keep the retrieval test questions (dev/retrieval_eval.json) on other texts, or the measurement is flattered.",
   "examples": [
     {
       "language": "fr",
