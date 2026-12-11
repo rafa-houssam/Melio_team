@@ -1,15 +1,360 @@
 """The 5 read-only tools, the registry (argument validation, call cap) and evidence tracking.
 
 Owner: Developer B.
+
+The Executor (Dev A) uses only ToolRegistry:
+
+    ctx = ToolContext(task=task, store=store, rag=rag, evidence=session.evidence)
+    registry = ToolRegistry(ctx, max_calls=cfg["executor"]["max_tool_calls"])
+    tools = registry.schemas()                          # pass to the LLM
+    payload = await registry.call(name, arguments)      # JSON-ready dict for the tool message
+    registry.new_attempt()                              # before revise(): the cap is per attempt
+
+Every chunk a tool returns is added to `ctx.evidence`; citations are later built only from it.
+Bad arguments, unknown tools and tool failures come back as {"error": ..., "message": ...} so the
+model can correct itself. Going over the cap raises ToolCallLimitExceeded (-> EXECUTOR_LIMIT).
+No tool takes or returns a request type.
 """
 
 from __future__ import annotations
 
-from wb.contracts import Chunk, Language
+import json
+import re
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from wb.chunks import FileChunkStore
+from wb.contracts import Attachment, Chunk, Language, RAGClient, Task
+from wb.textnorm import normalize_article, normalize_text_number
+
+CHUNK_ID_PATTERN = r"^[A-Za-z0-9_\-:.]{1,128}$"
 
 
-async def search_legal_corpus(query: str, language: Language, top_k: int = 8) -> list[Chunk]: ...
-async def get_article_context(chunk_id: str) -> list[Chunk]: ...
-async def verify_legal_reference(text_number: str, article: str) -> list[str]: ...  # chunk IDs, [] if none
-async def read_attachment(field: str) -> str: ...
-async def segment_text(source: str, ref: str) -> list[dict]: ...
+# --------------------------------------------------------------------------- errors
+
+
+class ToolError(Exception):
+    """A tool could not do what was asked. Returned to the model as an error payload."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+class ToolCallLimitExceeded(Exception):
+    """The per-attempt tool-call cap was reached. The Executor maps it to EXECUTOR_LIMIT."""
+
+
+# --------------------------------------------------------------------------- context
+
+
+@dataclass
+class ToolContext:
+    """Everything a tool may read. Tools never modify the task, the store's chunks or the corpus."""
+
+    task: Task
+    store: FileChunkStore
+    rag: RAGClient
+    evidence: dict[str, Chunk] = field(default_factory=dict)
+    max_attachment_chars: int = 20000
+    _attachment_text: dict[str, str] = field(default_factory=dict, repr=False)
+
+    def remember(self, chunks: list[Chunk]) -> list[Chunk]:
+        """Record retrieved chunks as evidence (and in the store, so context lookups find them)."""
+        for ch in chunks:
+            self.evidence.setdefault(ch.id, ch)
+            self.store.add(ch)
+        return chunks
+
+
+def chunk_view(ch: Chunk) -> dict[str, Any]:
+    """What the model sees of a chunk. The citation is computed from metadata here, not by the model."""
+    cit = ch.citation()
+    return {
+        "chunk_id": ch.id,
+        "citation": f"{cit.text}، {cit.article}" if cit.article else cit.text,
+        "text_title": ch.text_title,
+        "kind": ch.kind,
+        "text": ch.text,
+    }
+
+
+# --------------------------------------------------------------------------- argument models
+
+
+class _Args(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class SearchArgs(_Args):
+    query: str = Field(min_length=1, max_length=1000, description="Keywords, in Arabic or French.")
+    language: Language = Field(description="Language of the query.")
+    top_k: int = Field(default=8, ge=1, le=20)
+
+
+class ArticleContextArgs(_Args):
+    chunk_id: str = Field(pattern=CHUNK_ID_PATTERN, description="A chunk_id returned by an earlier tool.")
+
+
+class VerifyReferenceArgs(_Args):
+    text_number: str = Field(min_length=1, max_length=64, description='Number of the legal text, e.g. "26-107".')
+    article: str | None = Field(default=None, max_length=64, description='Article number, e.g. "5".')
+
+
+class ReadAttachmentArgs(_Args):
+    field: str = Field(min_length=1, max_length=128, description="Name of the attachment field in the request.")
+
+
+class SegmentTextArgs(_Args):
+    source: str = Field(min_length=1, max_length=128,
+                        description="Name of a text field or attachment field of the request.")
+    ref: str | None = Field(default=None, max_length=32, description="Prefix for unit refs; defaults to source.")
+
+
+# --------------------------------------------------------------------------- tools
+
+
+async def search_legal_corpus(ctx: ToolContext, args: SearchArgs) -> dict[str, Any]:
+    chunks = ctx.remember(await ctx.rag.search(args.query, args.language, args.top_k))
+    out: dict[str, Any] = {"results": [chunk_view(c) for c in chunks]}
+    if not chunks:
+        out["note"] = "No passage matched. Try other keywords, or the corpus language (ar / fr)."
+    return out
+
+
+async def get_article_context(ctx: ToolContext, args: ArticleContextArgs) -> dict[str, Any]:
+    chunk = ctx.evidence.get(args.chunk_id) or ctx.store.get(args.chunk_id)
+    if chunk is None:
+        raise ToolError("unknown_chunk", f"No chunk with id {args.chunk_id!r}.")
+    group = ctx.remember(ctx.store.group(chunk))
+    return {"chunk_id": chunk.id, "parts": [chunk_view(c) for c in group]}
+
+
+async def verify_legal_reference(ctx: ToolContext, args: VerifyReferenceArgs) -> dict[str, Any]:
+    number = normalize_text_number(args.text_number)
+    text_ids = ctx.store.find_text(number)
+    out: dict[str, Any] = {"text_number": number, "text_found": bool(text_ids), "text_ids": text_ids}
+    if args.article is not None:
+        article = normalize_article(args.article)
+        chunks = [c for tid in text_ids for c in ctx.store.article(tid, article)]
+        ctx.remember(chunks)
+        out |= {"article": article, "article_found": bool(chunks), "chunk_ids": [c.id for c in chunks]}
+        if chunks:
+            out["citation"] = chunk_view(chunks[0])["citation"]
+    return out
+
+
+async def read_attachment(ctx: ToolContext, args: ReadAttachmentArgs) -> dict[str, Any]:
+    att = _attachment(ctx.task, args.field)
+    text = _attachment_text(ctx, att)
+    limit = ctx.max_attachment_chars
+    return {"field": att.field, "media_type": att.media_type, "chars": len(text),
+            "truncated": len(text) > limit, "text": text[:limit]}
+
+
+async def segment_text(ctx: ToolContext, args: SegmentTextArgs) -> dict[str, Any]:
+    if args.source in ctx.task.fields:
+        text = ctx.task.fields[args.source]
+    else:
+        text = _attachment_text(ctx, _attachment(ctx.task, args.source))
+    return {"source": args.source, "units": segment(text, args.ref or args.source)}
+
+
+@dataclass(frozen=True)
+class ToolSpec:
+    name: str
+    description: str
+    args: type[_Args]
+    fn: Callable[[ToolContext, Any], Awaitable[dict[str, Any]]]
+
+
+TOOLS: dict[str, ToolSpec] = {
+    spec.name: spec
+    for spec in (
+        ToolSpec("search_legal_corpus",
+                 "Keyword search in the Journal Officiel corpus. Returns passages with chunk_id and citation.",
+                 SearchArgs, search_legal_corpus),
+        ToolSpec("get_article_context",
+                 "Return every part of the article, annex or table a chunk belongs to.",
+                 ArticleContextArgs, get_article_context),
+        ToolSpec("verify_legal_reference",
+                 "Check that a legal text number (and optionally an article) exists in the corpus.",
+                 VerifyReferenceArgs, verify_legal_reference),
+        ToolSpec("read_attachment",
+                 "Return the text of a file attached to the request.",
+                 ReadAttachmentArgs, read_attachment),
+        ToolSpec("segment_text",
+                 "Split a request field or an attachment into numbered units (articles, clauses, items).",
+                 SegmentTextArgs, segment_text),
+    )
+}
+
+
+# --------------------------------------------------------------------------- registry
+
+
+@dataclass
+class ToolCallRecord:
+    name: str
+    arguments: Any
+    ok: bool
+    error: str | None = None
+
+
+class ToolRegistry:
+    def __init__(self, ctx: ToolContext, max_calls: int, tools: dict[str, ToolSpec] | None = None) -> None:
+        self.ctx = ctx
+        self.max_calls = max_calls
+        self.tools = tools if tools is not None else TOOLS
+        self.calls = 0                       # in the current attempt
+        self.log: list[ToolCallRecord] = []  # every call of every attempt, for the trace
+
+    def schemas(self) -> list[dict[str, Any]]:
+        """OpenAI-style tool definitions."""
+        return [
+            {"type": "function",
+             "function": {"name": s.name, "description": s.description, "parameters": s.args.model_json_schema()}}
+            for s in self.tools.values()
+        ]
+
+    def new_attempt(self) -> None:
+        self.calls = 0
+
+    async def call(self, name: str, arguments: str | dict[str, Any] | None) -> dict[str, Any]:
+        if self.calls >= self.max_calls:
+            raise ToolCallLimitExceeded(f"tool-call cap of {self.max_calls} reached for task {self.ctx.task.id}")
+        self.calls += 1
+        try:
+            spec = self.tools.get(name)
+            if spec is None:
+                raise ToolError("unknown_tool", f"Unknown tool {name!r}. Available: {', '.join(self.tools)}.")
+            args = spec.args.model_validate(_parse_arguments(arguments))
+            payload = await spec.fn(self.ctx, args)
+        except ToolError as exc:
+            self.log.append(ToolCallRecord(name, arguments, ok=False, error=exc.code))
+            return {"error": exc.code, "message": exc.message}
+        except ValidationError as exc:
+            problems = "; ".join(f"{'.'.join(map(str, e['loc'])) or 'arguments'}: {e['msg']}" for e in exc.errors())
+            self.log.append(ToolCallRecord(name, arguments, ok=False, error="bad_arguments"))
+            return {"error": "bad_arguments", "message": problems}
+        self.log.append(ToolCallRecord(name, arguments, ok=True))
+        return payload
+
+
+def _parse_arguments(arguments: str | dict[str, Any] | None) -> dict[str, Any]:
+    if arguments is None or arguments == "":
+        return {}
+    if isinstance(arguments, dict):
+        return arguments
+    try:
+        parsed = json.loads(arguments)
+    except json.JSONDecodeError as exc:
+        raise ToolError("bad_arguments", f"Arguments are not valid JSON: {exc.msg}.") from exc
+    if not isinstance(parsed, dict):
+        raise ToolError("bad_arguments", "Arguments must be a JSON object.")
+    return parsed
+
+
+# --------------------------------------------------------------------------- attachments
+
+
+def _attachment(task: Task, field_name: str) -> Attachment:
+    for att in task.attachments:
+        if att.field == field_name:
+            return att
+    available = ", ".join(a.field for a in task.attachments) or "none"
+    raise ToolError("unknown_attachment", f"No attachment field {field_name!r}. Available: {available}.")
+
+
+def _attachment_text(ctx: ToolContext, att: Attachment) -> str:
+    if att.field not in ctx._attachment_text:
+        ctx._attachment_text[att.field] = extract_text(att.path, att.media_type)
+    return ctx._attachment_text[att.field]
+
+
+def extract_text(path: Path, media_type: str) -> str:
+    """Text of a .pdf, .docx or .txt file. Raises ToolError('attachment_unreadable') otherwise."""
+    suffix = (media_type or path.suffix).lower()
+    try:
+        if suffix == ".pdf":
+            from pypdf import PdfReader
+
+            text = "\n".join((page.extract_text() or "") for page in PdfReader(str(path)).pages)
+            if len(text.strip()) < 20:
+                raise ToolError("attachment_unreadable", "The PDF has no text layer (scanned image?).")
+        elif suffix == ".docx":
+            from docx import Document
+
+            doc = Document(str(path))
+            lines = [p.text for p in doc.paragraphs]
+            lines += [" | ".join(cell.text for cell in row.cells) for table in doc.tables for row in table.rows]
+            text = "\n".join(lines)
+        elif suffix == ".txt":
+            raw = path.read_bytes()
+            for encoding in ("utf-8-sig", "cp1256", "latin-1"):
+                try:
+                    text = raw.decode(encoding)
+                    break
+                except UnicodeDecodeError:
+                    continue
+        else:
+            raise ToolError("attachment_unreadable", f"Unsupported attachment type {suffix!r}.")
+    except ToolError:
+        raise
+    except Exception as exc:
+        raise ToolError("attachment_unreadable", f"Could not read {path.name}: {exc}") from exc
+    if not text.strip():
+        raise ToolError("attachment_unreadable", f"{path.name} contains no text.")
+    return text
+
+
+# --------------------------------------------------------------------------- segmentation
+
+_ORDINAL_WORDS = "أولا|ثانيا|ثالثا|رابعا|خامسا|سادسا|سابعا|ثامنا|تاسعا|عاشرا|اولا"
+# Heading levels, strongest first. The strongest level present in a text decides the units.
+_LEVELS: list[re.Pattern[str]] = [
+    re.compile(r"^\s*(?:ال)?ماد\s?[ةه]\s+\S+|^\s*(?:article|art\.)\s+\S+", re.IGNORECASE),
+    re.compile(rf"^\s*(?:{_ORDINAL_WORDS})\b|^\s*(?:chapitre|titre|section|الفصل|الباب|القسم)\s+\S+",
+               re.IGNORECASE),
+    re.compile(r"^\s*\d{1,3}\s*[.)\-–]\s+"),
+    re.compile(r"^\s*(?:[a-z]|[ء-ي])\s*\)\s*", re.IGNORECASE),
+]
+
+
+def segment(text: str, prefix: str) -> list[dict[str, str]]:
+    """Split text into units at its strongest kind of heading; paragraphs if it has none.
+
+    Each unit: {"ref": "<prefix>:u<n>", "heading": first line (<= 80 chars), "text": unit text}.
+    Text before the first heading becomes its own unit.
+    """
+    lines = text.replace("\r\n", "\n").split("\n")
+    level = next((pat for pat in _LEVELS if sum(1 for ln in lines if pat.match(ln)) >= 1), None)
+    blocks: list[list[str]] = []
+    if level is None:
+        current: list[str] = []
+        for ln in lines:
+            if ln.strip():
+                current.append(ln)
+            elif current:
+                blocks.append(current)
+                current = []
+        if current:
+            blocks.append(current)
+    else:
+        blocks = [[]]
+        for ln in lines:
+            if level.match(ln) and any(x.strip() for x in blocks[-1]):
+                blocks.append([])
+            blocks[-1].append(ln)
+    units = []
+    for block in blocks:
+        body = "\n".join(block).strip()
+        if body:
+            heading = body.split("\n", 1)[0].strip()[:80]
+            units.append({"ref": f"{prefix}:u{len(units) + 1}", "heading": heading, "text": body})
+    return units
