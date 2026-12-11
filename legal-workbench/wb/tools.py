@@ -29,9 +29,11 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from wb.chunks import FileChunkStore
 from wb.contracts import Attachment, Chunk, Language, RAGClient, Task
+from wb.llm import ChatClient
 from wb.textnorm import normalize_article, normalize_text_number
 
 CHUNK_ID_PATTERN = r"^[A-Za-z0-9_\-:.]{1,128}$"
+LLM_SEGMENT_MIN_CHARS = 1500
 
 
 # --------------------------------------------------------------------------- errors
@@ -62,6 +64,11 @@ class ToolContext:
     rag: RAGClient
     evidence: dict[str, Chunk] = field(default_factory=dict)
     max_attachment_chars: int = 20000
+    llm: ChatClient | None = None                 # LLM-backed tools need it; the others never call a model
+    fast_model: str = ""
+    strong_model: str = ""
+    assess_batch_size: int = 6
+    units: dict[str, dict[str, str]] = field(default_factory=dict)   # every unit segment_text produced, by ref
     _attachment_text: dict[str, str] = field(default_factory=dict, repr=False)
 
     def remember(self, chunks: list[Chunk]) -> list[Chunk]:
@@ -158,11 +165,23 @@ async def read_attachment(ctx: ToolContext, args: ReadAttachmentArgs) -> dict[st
 
 
 async def segment_text(ctx: ToolContext, args: SegmentTextArgs) -> dict[str, Any]:
-    if args.source in ctx.task.fields:
-        text = ctx.task.fields[args.source]
-    else:
-        text = _attachment_text(ctx, _attachment(ctx.task, args.source))
-    return {"source": args.source, "units": segment(text, args.ref or args.source)}
+    text = source_text(ctx, args.source)
+    prefix = args.ref or args.source
+    units = segment(text, prefix)
+    if len(units) <= 1 and len(text) > LLM_SEGMENT_MIN_CHARS and ctx.llm is not None:
+        from wb.llm_tools import llm_segment  # LLM fallback: no numbering and no paragraphs to split on
+
+        units = await llm_segment(ctx, text, prefix) or units
+    for unit in units:
+        ctx.units[unit["ref"]] = unit
+    return {"source": args.source, "units": units}
+
+
+def source_text(ctx: ToolContext, source: str) -> str:
+    """Text of a request field or of an attachment field."""
+    if source in ctx.task.fields:
+        return ctx.task.fields[source]
+    return _attachment_text(ctx, _attachment(ctx.task, source))
 
 
 @dataclass(frozen=True)
@@ -210,7 +229,11 @@ class ToolRegistry:
     def __init__(self, ctx: ToolContext, max_calls: int, tools: dict[str, ToolSpec] | None = None) -> None:
         self.ctx = ctx
         self.max_calls = max_calls
-        self.tools = tools if tools is not None else TOOLS
+        if tools is None:
+            from wb.toolset import ALL_TOOLS
+
+            tools = ALL_TOOLS
+        self.tools = tools
         self.calls = 0                       # in the current attempt
         self.log: list[ToolCallRecord] = []  # every call of every attempt, for the trace
 

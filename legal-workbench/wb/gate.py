@@ -11,10 +11,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from wb import validation
 from wb.contracts import (
     ALLOWED_TRANSITIONS,
     Answer,
@@ -32,12 +34,13 @@ from wb.contracts import (
     Verdict,
 )
 from wb.ingest import input_guardrail_blocked
+from wb.llm import LLMUnavailable
 from wb.output import result_to_answer
 from wb.tools import ToolCallLimitExceeded
 
 log = logging.getLogger(__name__)
 
-Validator = Callable[[ExecutorResult, dict[str, Chunk], Task], list[Issue]]
+Validator = Callable[[ExecutorResult, dict[str, Chunk], Task, dict[str, dict[str, str]] | None], list[Issue]]
 
 
 # --------------------------------------------------------------------------- state machine
@@ -63,25 +66,12 @@ class TaskStateMachine:
 # --------------------------------------------------------------------------- dependencies and trace
 
 
-def evidence_check(result: ExecutorResult, evidence: dict[str, Chunk], task: Task) -> list[Issue]:
-    """Minimal deterministic check until wb.validation v1 (Dev B, Iteration 2): every cited passage
-    must have been retrieved in this task."""
-    issues = []
-    for i, claim in enumerate(result.claims):
-        for cid in claim.chunk_ids:
-            if cid not in evidence:
-                issues.append(Issue(issue_id=f"v-{i}-{cid}", category="validation", where=f"claim:{i}",
-                                    problem=f"passage {cid} was not retrieved in this task",
-                                    required_action="Cite only passages returned by a tool."))
-    return issues
-
-
 @dataclass
 class GateDeps:
     executor: Executor
     judge: Judge
     cfg: dict[str, Any]
-    validate: Validator = evidence_check
+    validate: Validator = validation.validate
 
 
 @dataclass
@@ -93,6 +83,9 @@ class TaskTrace:
     verdicts: list[str] = field(default_factory=list)          # APPROVED / REJECTED / judge error text
     corrections_used: int = 0
     error: ErrorCode | None = None
+    feedback: list[list[str]] = field(default_factory=list)    # issue ids sent back, per correction
+    started_at: float = 0.0
+    duration_s: float = 0.0
 
 
 class _Fail(Exception):
@@ -107,6 +100,7 @@ class _Fail(Exception):
 async def process(task: Task, deps: GateDeps, trace: TaskTrace | None = None) -> Answer | TaskError:
     trace = trace if trace is not None else TaskTrace(task.id)
     sm = TaskStateMachine(task.id)
+    trace.started_at = time.monotonic()
     try:
         return await _process(task, deps, sm, trace)
     except _Fail as exc:
@@ -116,6 +110,7 @@ async def process(task: Task, deps: GateDeps, trace: TaskTrace | None = None) ->
         return TaskError(id=task.id, code=exc.code, message=str(exc))
     finally:
         trace.states = list(sm.history)
+        trace.duration_s = round(time.monotonic() - trace.started_at, 3)
 
 
 async def _process(task: Task, deps: GateDeps, sm: TaskStateMachine, trace: TaskTrace) -> Answer | TaskError:
@@ -131,13 +126,15 @@ async def _process(task: Task, deps: GateDeps, sm: TaskStateMachine, trace: Task
     trace.session_id = session.session_id
     sm.to(TaskState.PROCESSING)
     candidate = await _executor_step(session.run(), gate["cycle_timeout_s"])
+    last_feedback: Feedback | None = None
 
     while True:
         frozen = candidate                         # ExecutorResult is frozen; its hash binds the verdict
         h = frozen.content_hash()
         trace.attempts.append(h)
         sm.to(TaskState.VALIDATING)
-        issues = deps.validate(frozen, session.evidence, task)
+        units = getattr(session, "units", None)
+        issues = deps.validate(frozen, session.evidence, task, units) + _unaddressed(frozen, last_feedback)
 
         if not issues:
             sm.to(TaskState.PENDING_JUDGMENT)
@@ -153,13 +150,15 @@ async def _process(task: Task, deps: GateDeps, sm: TaskStateMachine, trace: Task
             raise _Fail("JUDGE_REJECTION_LIMIT", f"rejected after {max_corrections} corrections")
         sm.to(TaskState.REVISION)
         trace.corrections_used += 1
+        trace.feedback.append([i.issue_id for i in feedback.issues])
+        last_feedback = feedback
         assert session.session_id == trace.session_id, "revision must go to the originating session"
         candidate = await _executor_step(session.revise(frozen, feedback), gate["cycle_timeout_s"])
 
     sm.to(TaskState.FINAL_VALIDATION)
     if frozen.content_hash() != h or h != trace.attempts[-1]:
         raise _Fail("EXECUTOR_FAILED", "candidate changed after approval")
-    if deps.validate(frozen, session.evidence, task):
+    if deps.validate(frozen, session.evidence, task, getattr(session, "units", None)):
         raise _Fail("EXECUTOR_FAILED", "final validation failed")
     answer = result_to_answer(frozen, session.evidence)
     if not answer.refused and not answer.answer.strip():
@@ -168,11 +167,23 @@ async def _process(task: Task, deps: GateDeps, sm: TaskStateMachine, trace: Task
     return answer
 
 
+def _unaddressed(result: ExecutorResult, feedback: Feedback | None) -> list[Issue]:
+    """A revision must say which issues it fixed. Ignoring one sends it back (and uses a correction)."""
+    if feedback is None:
+        return []
+    missing = [i for i in feedback.issues if i.issue_id not in result.addressed_issues]
+    return [Issue(issue_id=f"unaddressed-{i.issue_id}", category=i.category, where=i.where,
+                  problem=f"issue {i.issue_id} was not addressed: {i.problem}", required_action=i.required_action)
+            for i in missing]
+
+
 async def _executor_step(coro: Any, timeout_s: float) -> ExecutorResult:
     try:
         return await asyncio.wait_for(coro, timeout=timeout_s)
     except ToolCallLimitExceeded as exc:
         raise _Fail("EXECUTOR_LIMIT", str(exc)) from exc
+    except LLMUnavailable as exc:
+        raise _Fail("LLM_UNAVAILABLE", str(exc)) from exc
     except TimeoutError as exc:
         raise _Fail("TIME_BUDGET", "executor cycle timed out") from exc
     except Exception as exc:

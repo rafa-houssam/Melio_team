@@ -16,6 +16,7 @@ from wb.executor import StubExecutor
 from wb.gate import GateDeps, IllegalTransition, TaskStateMachine, TaskTrace, process
 from wb.judge import ScriptedJudge
 from wb.tools import ToolCallLimitExceeded
+from wb.validation import validate
 
 from .helpers import make_task
 
@@ -154,11 +155,9 @@ async def test_executor_failures_fail_closed(store, rag, fail, code) -> None:
 async def test_validation_rejection_skips_the_judge_and_uses_a_correction(store, rag) -> None:
     calls = []
 
-    def strict(result, evidence, task):
+    def strict(result, evidence, task, units=None):
         calls.append(result.attempt)
-        from wb.gate import evidence_check
-
-        issues = evidence_check(result, {}, task)          # pretend nothing was retrieved
+        issues = validate(result, {}, task)                  # pretend nothing was retrieved
         return issues if result.attempt == 0 else []
 
     deps = _deps(store, rag, ["APPROVE"])
@@ -176,3 +175,114 @@ async def test_guardrail_refuses_before_any_executor_or_judge_call(store, rag) -
     assert isinstance(out, TaskError) and out.code == "SECURITY_REFUSAL"
     assert trace.states == [TaskState.RECEIVED, TaskState.REFUSED]
     assert deps.executor.sessions == {} and deps.judge.calls == []
+
+
+# --------------------------------------------------------------------------- Iteration 2: full gate suite
+
+
+async def test_rejection_returns_to_originating_session_only(store, rag) -> None:
+    import asyncio
+
+    executor = StubExecutor(store, rag)
+    judge = ScriptedJudge({"a": ["APPROVE"], "b": ["REJECT", "APPROVE"], "c": ["APPROVE"]})
+    deps = GateDeps(executor=executor, judge=judge, cfg=_cfg())
+    tasks = [make_task(question=Q01).model_copy(update={"id": i}) for i in "abc"]
+    outs = await asyncio.gather(*(process(t, deps) for t in tasks))
+    assert all(isinstance(o, Answer) for o in outs)
+    assert [len(executor.sessions[i].revisions) for i in "abc"] == [0, 1, 0]
+    assert [c.task_id for c in judge.calls].count("b") == 2
+
+
+async def test_revise_keeps_plan_and_evidence(store, rag) -> None:
+    deps = _deps(store, rag, ["REJECT", "APPROVE"])
+    seen = {}
+    executor = deps.executor
+    original_open = executor.open_session
+
+    def spy_open(task):
+        session = original_open(task)
+        original_revise = session.revise
+
+        async def revise(previous, feedback):
+            seen["evidence"] = dict(session.evidence)
+            seen["plan"] = previous.plan
+            result = await original_revise(previous, feedback)
+            seen["new_plan"] = result.plan
+            return result
+
+        session.revise = revise
+        return session
+
+    executor.open_session = spy_open
+    out, _ = await _run(deps)
+    assert isinstance(out, Answer)
+    assert set(seen["evidence"]) >= set(out.passages)
+    assert seen["plan"] == seen["new_plan"]
+
+
+async def test_revision_that_ignores_an_issue_is_sent_back(store, rag) -> None:
+    deps = _deps(store, rag, ["REJECT", "APPROVE"])
+    original_open = deps.executor.open_session
+
+    def lazy_open(task):
+        session = original_open(task)
+
+        async def revise(previous, feedback):
+            return previous.model_copy(update={"attempt": previous.attempt + 1, "addressed_issues": []})
+
+        session.revise = revise
+        return session
+
+    deps.executor.open_session = lazy_open
+    out, trace = await _run(deps)
+    assert isinstance(out, TaskError) and out.code == "JUDGE_REJECTION_LIMIT"
+    assert len(deps.judge.calls_for("t1")) == 1               # the ignored issue never reached the Judge again
+    assert trace.feedback[1][0].startswith("unaddressed-")
+
+
+async def test_llm_unavailable_maps_to_its_code(store, rag) -> None:
+    from wb.llm import LLMUnavailable
+
+    deps = _deps(store, rag, ["APPROVE"])
+    original_open = deps.executor.open_session
+
+    def down(task):
+        session = original_open(task)
+
+        async def run():
+            raise LLMUnavailable("provider down")
+
+        session.run = run
+        return session
+
+    deps.executor.open_session = down
+    out, _ = await _run(deps)
+    assert isinstance(out, TaskError) and out.code == "LLM_UNAVAILABLE"
+
+
+async def test_one_failure_does_not_stop_others(store, rag, tmp_path) -> None:
+    import json
+
+    from wb.runner import run_all
+
+    tasks = [{"id": f"t{i}", "question": Q01} for i in range(10)]
+    src = tmp_path / "tasks.json"
+    src.write_text(json.dumps(tasks, ensure_ascii=False), encoding="utf-8")
+    script = {f"t{i}": ["APPROVE"] for i in range(10)}
+    script["t3"] = ["REJECT"] * 3
+    judge = ScriptedJudge(script)
+    executor = StubExecutor(store, rag)
+    original_open = executor.open_session
+
+    def crash_t7(task):
+        if task.id == "t7":
+            raise RuntimeError("boom")
+        return original_open(task)
+
+    executor.open_session = crash_t7
+    report = await run_all(str(src), str(tmp_path / "answers.json"),
+                           deps=GateDeps(executor=executor, judge=judge, cfg=_cfg()))
+    assert report.problems == []
+    assert len(report.answers) == 10
+    assert report.outcomes["COMPLETED"] == 8
+    assert {a.id for a in report.answers if a.refused} == {"t3", "t7"}

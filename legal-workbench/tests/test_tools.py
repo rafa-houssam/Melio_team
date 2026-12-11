@@ -11,7 +11,8 @@ import pytest
 from wb.chunks import FileChunkStore
 from wb.contracts import Attachment
 from wb.rag_client import FileRAGClient
-from wb.tools import TOOLS, ToolCallLimitExceeded, ToolContext, ToolRegistry, segment
+from wb.tools import ToolCallLimitExceeded, ToolContext, ToolRegistry, segment
+from wb.toolset import ALL_TOOLS
 
 from .helpers import make_task
 
@@ -29,11 +30,12 @@ def _attachment(tmp_path: Path, name: str, content: str, field: str = "document"
 # --------------------------------------------------------------------------- registry
 
 
-def test_schemas_list_the_five_tools_with_strict_arguments(store, rag) -> None:
+def test_schemas_list_every_tool_with_strict_arguments(store, rag) -> None:
     schemas = _registry(store, rag).schemas()
     names = [s["function"]["name"] for s in schemas]
-    assert names == ["search_legal_corpus", "get_article_context", "verify_legal_reference",
-                     "read_attachment", "segment_text"]
+    assert names[:5] == ["search_legal_corpus", "get_article_context", "verify_legal_reference",
+                         "read_attachment", "segment_text"]
+    assert len(names) == len(set(names))
     for s in schemas:
         assert s["type"] == "function"
         assert s["function"]["parameters"]["additionalProperties"] is False
@@ -42,7 +44,7 @@ def test_schemas_list_the_five_tools_with_strict_arguments(store, rag) -> None:
 
 def test_no_tool_argument_describes_a_request_type() -> None:
     banned = {"type", "task_type", "kind", "request_type"}
-    for spec in TOOLS.values():
+    for spec in ALL_TOOLS.values():
         assert not banned & set(spec.args.model_fields), spec.name
 
 
@@ -168,6 +170,6 @@ def test_segment_of_empty_text_is_empty() -> None:
 
 
 def test_tool_functions_take_no_request_type() -> None:
-    for spec in TOOLS.values():
+    for spec in ALL_TOOLS.values():
         hints = typing.get_type_hints(spec.fn)
         assert set(hints) == {"ctx", "args", "return"}, spec.name

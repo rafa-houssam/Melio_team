@@ -16,8 +16,8 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def _result(**over) -> c.ExecutorResult:
-    base = dict(task_id="q01", attempt=0, plan=["state the rule"], answer_text="Réponse.",
-                claims=[c.Claim(text="Rule", kind="legal_rule", chunk_ids=["JO-AR-2026-017-T01-A1"])])
+    base = {"task_id": "q01", "attempt": 0, "plan": ["state the rule"], "answer_text": "Réponse.",
+            "claims": [c.Claim(text="Rule", kind="legal_rule", chunk_ids=["JO-AR-2026-017-T01-A1"])]}
     base.update(over)
     return c.ExecutorResult(**base)
 

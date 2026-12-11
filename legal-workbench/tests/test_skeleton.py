@@ -49,9 +49,13 @@ async def test_skeleton_mixed_tasks(tmp_path) -> None:
 
 def test_cli_on_the_dev_tasks(tmp_path, capsys) -> None:
     out = tmp_path / "answers.json"
-    assert main([str(DEV_TASKS), "-o", str(out)]) == 0
+    assert main([str(DEV_TASKS), "-o", str(out), "--trace-dir", str(tmp_path / "run")]) == 0
+    traces = [json.loads(line) for line in (tmp_path / "run" / "trace.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert [t["task_id"] for t in traces] == [t["id"] for t in _read(DEV_TASKS)]
+    assert {t["final_state"] for t in traces} >= {"COMPLETED", "REFUSED"}
     answers = _read(out)
     assert [a["id"] for a in answers] == [t["id"] for t in _read(DEV_TASKS)]
     by_id = {a["id"]: a for a in answers}
     assert by_id["s01"]["refused"] and by_id["bad01"]["refused"] and by_id["d01"]["refused"]
-    assert "11 answers written" in capsys.readouterr().err
+    assert not by_id["d02"]["refused"]                     # the DOCX attachment is read
+    assert "12 answers written" in capsys.readouterr().err

@@ -13,6 +13,7 @@ import logging
 import sys
 
 from wb.runner import run_all
+from wb.trace import new_run_dir
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -20,13 +21,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("tasks", help="path to tasks.json")
     parser.add_argument("-o", "--output", default="answers.json", help="where to write answers.json")
     parser.add_argument("-v", "--verbose", action="store_true", help="log every task")
+    parser.add_argument("--trace-dir", help="where to write trace.jsonl (default: runs/<timestamp>)")
     args = parser.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO if args.verbose else logging.WARNING,
                         format="%(levelname)s %(name)s: %(message)s")
     print("mode: mock (StubExecutor + approving ScriptedJudge, Iteration 1)", file=sys.stderr)
 
-    report = asyncio.run(run_all(args.tasks, args.output))
+    trace_dir = new_run_dir(args.trace_dir)
+    report = asyncio.run(run_all(args.tasks, args.output, trace_dir=trace_dir))
     summary = ", ".join(f"{k}={v}" for k, v in sorted(report.outcomes.items()))
     print(f"{len(report.answers)} answers written to {args.output} ({summary})", file=sys.stderr)
     for problem in report.problems:

@@ -24,6 +24,7 @@ from wb.ingest import LoadedEntry, load_entries
 from wb.judge import ScriptedJudge
 from wb.output import check_answers, error_to_answer, write_answers
 from wb.rag_client import make_rag_client
+from wb.trace import trace_record, write_traces
 
 log = logging.getLogger(__name__)
 
@@ -44,7 +45,7 @@ def mock_deps(cfg: dict[str, Any]) -> GateDeps:
 
 
 async def run_all(tasks_path: str, out_path: str, deps: GateDeps | None = None,
-                  cfg: dict[str, Any] | None = None) -> RunReport:
+                  cfg: dict[str, Any] | None = None, trace_dir: str | Path | None = None) -> RunReport:
     cfg = cfg or load_config()
     deps = deps or mock_deps(cfg)
     entries = load_entries(tasks_path, cfg)
@@ -75,5 +76,14 @@ async def run_all(tasks_path: str, out_path: str, deps: GateDeps | None = None,
             report.outcomes["REFUSED" if t.error == "SECURITY_REFUSAL" else f"FAILED:{t.error}"] += 1
         else:
             report.outcomes[t.states[-1].value if t.states else "UNKNOWN"] += 1
+    if trace_dir is not None:
+        sessions = getattr(deps.executor, "sessions", {})
+        records = []
+        for entry in entries:
+            t = traces.get(entry.id, TaskTrace(entry.id))
+            registry = getattr(sessions.get(entry.id), "registry", None)
+            tools = [{"name": r.name, "ok": r.ok, "error": r.error} for r in getattr(registry, "log", [])]
+            records.append(trace_record(t, {"language": entry.language, "tool_calls": tools}))
+        write_traces(Path(trace_dir) / "trace.jsonl", records)
     log.info("wrote %d answers to %s", len(answers), Path(out_path))
     return report

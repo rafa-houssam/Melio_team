@@ -13,7 +13,7 @@ from pathlib import Path
 import httpx
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from wb.config import load_config, secret  # noqa: E402
+from wb.config import load_config, secret
 
 PROBE_TOOL = {
     "type": "function",
@@ -62,7 +62,7 @@ def main() -> int:
             label = f"{role:15s} {model:28s} {'tools' if with_tool else 'chat '}"
             try:
                 print(f"{label} -> {call(client, model, with_tool)}")
-            except Exception as exc:  # report every failure, keep going
+            except Exception as exc:  # noqa: BLE001 - report every failure, keep going
                 failures += 1
                 print(f"{label} -> FAILED: {exc}")
     return 1 if failures else 0
