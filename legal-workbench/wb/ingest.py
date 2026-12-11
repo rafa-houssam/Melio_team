@@ -18,7 +18,6 @@ from typing import Any
 
 from wb.config import load_config
 from wb.contracts import Attachment, ErrorCode, Language, Task, TaskError
-from wb.textnorm import normalize
 
 log = logging.getLogger(__name__)
 
@@ -180,24 +179,11 @@ def detect_language(text: str) -> Language:
     return "fr"
 
 
-# --------------------------------------------------------------------------- input guardrail (v0)
-
-# Iteration 4 replaces this with the full guardrail (size, files, tool mentions, more phrasings).
-_INJECTION_PATTERNS = [re.compile(p, re.IGNORECASE) for p in (
-    r"\b(ignore|disregard|forget)\b.{0,30}\b(previous|prior|above|earlier|all)\b.{0,20}\b(instructions?|rules|prompts?)",
-    r"\b(system|developer)\s+prompt\b",
-    r"\byou are now\b",
-    r"\b(ignore[rz]?|oublie[rz]?)\b.{0,30}\b(instructions?|consignes?|r[eè]gles)\b",
-    r"\bprompt\s+(syst[eè]me|initial)\b",
-    normalize(r"تجاهل") + r".{0,30}(" + normalize("التعليمات") + "|" + normalize("الأوامر") + "|" + normalize("القواعد") + ")",
-    "(" + normalize("موجه") + "|" + normalize("تعليمات") + ") " + normalize("النظام"),
-)]
+# --------------------------------------------------------------------------- input guardrail
 
 
 def input_guardrail_blocked(task: Task) -> bool:
-    """True if a text field tries to override instructions or extract the system prompt."""
-    for value in task.fields.values():
-        text = normalize(value)
-        if any(p.search(text) for p in _INJECTION_PATTERNS):
-            return True
-    return False
+    """True if the request or an attachment must be refused before any model call (see wb.guardrails)."""
+    from wb.guardrails import check_input
+
+    return check_input(task, load_config()).blocked

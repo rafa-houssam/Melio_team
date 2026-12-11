@@ -16,6 +16,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
+from wb.budget import executor_limits
 from wb.chunks import FileChunkStore
 from wb.contracts import Chunk, Claim, ExecutorResult, Feedback, Language, RAGClient, Task
 from wb.llm import LANGUAGE_NAMES, ChatClient, LLMBadOutput, load_prompt, parse_json_object
@@ -242,6 +243,8 @@ class LLMExecutor:
         self.sessions: dict[str, LLMSession] = {}
 
     def open_session(self, task: Task) -> LLMSession:
-        session = LLMSession(task, self.store, self.rag, self.llm, self.cfg)
+        max_steps, max_calls = executor_limits(task, self.cfg)
+        session = LLMSession(task, self.store, self.rag, self.llm, self.cfg, max_steps=max_steps,
+                             max_tool_calls=max_calls)
         self.sessions[task.id] = session
         return session

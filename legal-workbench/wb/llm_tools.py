@@ -143,3 +143,124 @@ async def extract_requirements(ctx: ToolContext, args: ExtractRequirementsArgs) 
         return {"requirements": fallback, "source": "fields"}
     items = [r.strip() for r in out.requirements if r.strip()][:12]
     return {"requirements": items or fallback, "source": "model" if items else "fields"}
+
+
+# --------------------------------------------------------------------------- assess_against_law
+
+AssessmentStatus = Literal["consistent", "potential_conflict", "missing_required_element", "insufficient_information"]
+
+
+class AssessItem(_Args):
+    ref: str = Field(min_length=1, max_length=64, description="Your label for the item, or a unit ref (doc:u3).")
+    text: str = Field(default="", max_length=6000, description="The item's text; omit for a unit ref.")
+
+
+class AssessArgs(_Args):
+    items: list[AssessItem] = Field(min_length=1, max_length=40, description="Clauses, sentences or claims to assess.")
+    chunk_ids: list[str] = Field(min_length=1, max_length=12,
+                                 description="Retrieved passages to assess against (chunk_ids from earlier tools).")
+
+
+class _Assessment(_Out):
+    ref: str
+    status: AssessmentStatus
+    chunk_id: str | None = None
+    provision_quote: str = ""
+    reason: str = ""
+
+
+class _Assessments(_Out):
+    assessments: list[_Assessment] = Field(default_factory=list)
+
+
+_ASSESS_SYSTEM = (
+    "Assess each item against the legal provisions given. For each item return exactly one status:\n"
+    "- consistent: the item agrees with the provisions;\n"
+    "- potential_conflict: the item contradicts a provision;\n"
+    "- missing_required_element: a provision REQUIRES something the item lacks (never call this a conflict);\n"
+    "- insufficient_information: the provisions or the item do not allow a conclusion.\n"
+    "For every status except insufficient_information, give the chunk_id of the provision and provision_quote, "
+    "a short exact quote from that provision. Return "
+    '{"assessments": [{"ref": ..., "status": ..., "chunk_id": ..., "provision_quote": ..., "reason": ...}]}, '
+    "one entry per item, in order.")
+
+
+async def assess_against_law(ctx: ToolContext, args: AssessArgs) -> dict[str, Any]:
+    """Same tool for contract clauses, draft sentences and a user's claims. Items go to the strong model in
+    batches. Deterministic post-checks: a status that names no retrieved provision, or quotes words that
+    are not in it, becomes insufficient_information; an item the model skipped is marked not assessed."""
+    unknown = [c for c in args.chunk_ids if c not in ctx.evidence]
+    if unknown:
+        raise ToolError("unknown_chunk", f"Retrieve these passages before assessing against them: {unknown}.")
+    items: list[tuple[str, str]] = []
+    for item in args.items:
+        text = item.text or ctx.units.get(item.ref, {}).get("text", "")
+        if not text.strip():
+            raise ToolError("bad_arguments", f"Item {item.ref!r} has no text and is not a known unit ref.")
+        items.append((item.ref, text))
+    provisions = [{"chunk_id": c, "citation": ctx.evidence[c].citation().model_dump(), "text": ctx.evidence[c].text}
+                  for c in args.chunk_ids]
+    size = max(1, ctx.assess_batch_size)
+    results: dict[str, dict[str, Any]] = {}
+    batches = [items[i:i + size] for i in range(0, len(items), size)]
+    for batch in batches:
+        user = _data(dumps({"provisions": provisions, "items": [{"ref": r, "text": t} for r, t in batch]}))
+        out = await _ask(ctx, _ASSESS_SYSTEM, user, _Assessments, strong=True, max_tokens=3000)
+        refs = {r for r, _ in batch}
+        for a in out.assessments:
+            if a.ref in refs and a.ref not in results:
+                results[a.ref] = _grounded(a, ctx)
+    assessments = [results.get(ref) or {"ref": ref, "status": "insufficient_information", "chunk_id": None,
+                                         "reason": "not assessed by the model"} for ref, _ in items]
+    return {"assessments": assessments, "batches": len(batches)}
+
+
+def _grounded(a: _Assessment, ctx: ToolContext) -> dict[str, Any]:
+    out = {"ref": a.ref, "status": a.status, "chunk_id": a.chunk_id, "provision_quote": a.provision_quote,
+           "reason": a.reason}
+    if a.status == "insufficient_information":
+        return out
+    chunk = ctx.evidence.get(a.chunk_id or "")
+    if chunk is None or not a.provision_quote.strip() or _squash(a.provision_quote) not in _squash(chunk.text):
+        out.update(status="insufficient_information", downgraded_from=a.status,
+                   reason="the provision named does not contain the quoted words; not grounded")
+    return out
+
+
+def _squash(text: str) -> str:
+    from wb.textnorm import normalize
+
+    return "".join(normalize(text).split())
+
+
+# --------------------------------------------------------------------------- check_coverage
+
+
+class CoverageArgs(_Args):
+    requirements: list[str] = Field(min_length=1, max_length=20, description="The checklist items.")
+    answer_draft: str = Field(min_length=1, max_length=20000, description="Your draft answer.")
+
+
+class _CoverageItem(_Out):
+    requirement: str
+    covered: bool
+    missing: str = ""
+
+
+class _Coverage(_Out):
+    items: list[_CoverageItem] = Field(default_factory=list)
+
+
+async def check_coverage(ctx: ToolContext, args: CoverageArgs) -> dict[str, Any]:
+    """Which checklist items the draft does not answer yet. The model judges; an item it skips counts as
+    not covered (fail safe)."""
+    out = await _ask(ctx, "For each requirement, say whether the draft answer fully covers it. Return "
+                     '{"items": [{"requirement": ..., "covered": true|false, "missing": "what is missing"}]}.',
+                     _data(dumps({"requirements": args.requirements, "draft": args.answer_draft})), _Coverage)
+    by_req = {i.requirement.strip(): i for i in out.items}
+    items = []
+    for req in args.requirements:
+        got = by_req.get(req.strip())
+        items.append({"requirement": req, "covered": bool(got and got.covered),
+                      "missing": (got.missing if got else "not checked by the model")})
+    return {"items": items, "uncovered": [i["requirement"] for i in items if not i["covered"]]}

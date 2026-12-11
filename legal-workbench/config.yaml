@@ -37,6 +37,12 @@ rag:
 
 input:
   max_field_chars: 20000
+  max_total_chars: 60000
+  max_pdf_pages: 200
   max_attachment_mb: 20
   allowed_attachment_types: [".pdf", ".docx", ".txt"]
   attachment_fields: [document, file, attachment, attachments, pdf]
+
+tools:
+  assess_batch_size: 6                # items per assess_against_law model call (5 to 8)
+  max_assess_items: 40

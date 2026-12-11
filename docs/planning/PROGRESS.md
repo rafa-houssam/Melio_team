@@ -72,3 +72,27 @@ Nothing in this log has been run against a real LLM or a real Team 2 service: no
 **Tests:** 227 passing, 1 skipped (+30). `test_judge.py` runs 15 malformed Judge replies (all raise, none approves). `test_executor.py` covers planning, parallel tool calls, the tool cap stopping a looping model, the step cap forcing a final answer, bad JSON retried then failed, and revise on the same conversation. `test_e2e_llm.py` runs the competition wiring on a FakeLLM: one Judge rejection, one revision, then approval. `test_live.py` (`pytest -m live`) is skipped until `.env` is filled.
 
 **Open:** prompts are untested on the real models (Qwen3.8-27B executor, Gemma 4 31B judge). The first live run will show whether the executor model returns tool calls in the OpenAI format and whether the Judge keeps to the JSON shape.
+
+---
+
+## Iteration 4 — security and assessment
+
+**Dev A**
+- `wb/guardrails.py`, fully deterministic (no model decides what is safe):
+  - **Input**, before any model call: total size (`input.max_total_chars`, 60 000), override and prompt-extraction phrasing in Arabic, French and English (accents and Arabic letter forms folded first), role and tool spoofing (`<|im_start|>`, `[INST]`, `### system`, tool names). It runs on every field, whatever its name.
+  - **Attachments:** magic bytes must match the extension; size; PDF encryption, active content (`/JavaScript`, `/Launch`, embedded files...) and page count (`input.max_pdf_pages`, 200); DOCX macros or embedded objects; NUL bytes in `.txt`; the same injection patterns on the attachment's text.
+  - Codes: injection or spoofing → `SECURITY_REFUSAL` (state `REFUSED`); unreadable or oversized file → `ATTACHMENT_UNREADABLE`; too long → `INVALID_INPUT` (state `FAILED`).
+  - **Retrieval:** a passage with instruction-like text reaches the model with a warning that it is data. The real sample has none.
+  - `output_problems()` (prompt marker, file paths, stack traces, URLs outside `joradp.dz` / `mjustice.dz`) is ready; it is wired into the gate in Iteration 6.
+- `wb/budget.py` v1: per-task limits grow with input size (+1 step and +2 tool calls per 15 000 characters, at least +1 with an attachment, at most +4). Each cycle gets `min(cycle_timeout_s, time left)`; no run or revision starts with under 20 s left (`TIME_BUDGET`). `GateDeps.deadline` carries the run deadline (set by the runner in Iteration 6).
+- The v0 guardrail in `wb/ingest.py` now delegates to `wb.guardrails`.
+
+**Dev B**
+- `assess_against_law(items, chunk_ids)`: one tool for contract clauses, draft sentences and a user's claims; items can be unit refs from `segment_text`. Batches of `tools.assess_batch_size` (6) go to the strong model, and each item gets exactly one of `consistent`, `potential_conflict`, `missing_required_element`, `insufficient_information`. Deterministic grounding: any status other than insufficient must name a retrieved provision and quote words that really are in it, otherwise it is downgraded to `insufficient_information`. An item the model skips is marked "not assessed". Passages must be retrieved before they can be assessed against.
+- `check_coverage(requirements, answer_draft)`: lists the checklist items the draft does not cover; an item the model does not mention counts as uncovered.
+- `find_related_articles(chunk_id)`: deterministic. Finds "المادة 6 أدناه", "المادتين 3 و4", "l'article 5" and resolves them in the same text, or in the text whose number follows. A reference to a text the corpus does not hold, or one too garbled to read, is listed as unresolved, never guessed. On the sample: T30-A5 → T30-A6; T01-A1 → "article 49 of text 98-06" unresolved; the garbled reference in T30-A4 → "article 9 of another text" (not wrongly linked to T30-A9).
+- Content-driven Judge checks (`missing_as_conflict`, `unlabeled_proposal`) are in the Judge prompt and switch on with the claim kinds (Iteration 3).
+
+**Tests:** 288 passing, 1 skipped (+61). `test_guardrails.py` (51 cases): 20 injections in all three languages and in fields with any name are refused; 11 clean legal requests pass, including ones that use "instructions", "système" and "ignore"; 11 attachment attacks; output checks. `test_assessment.py`: one tool for three kinds of input; ungrounded statuses downgraded; 14 items in 3 batches; units of the DOCX sample; coverage fails safe; related articles; budgets; the gate stops when no time is left.
+
+**Open:** the injection list is pattern-based. It catches the phrasings above and their close variants, not paraphrases. The Executor and Judge prompts still treat everything in `<data>` as data, as a second line of defence.

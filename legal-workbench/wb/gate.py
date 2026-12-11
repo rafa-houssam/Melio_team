@@ -16,7 +16,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from wb import validation
+from wb import budget, validation
 from wb.contracts import (
     ALLOWED_TRANSITIONS,
     Answer,
@@ -33,7 +33,7 @@ from wb.contracts import (
     TaskState,
     Verdict,
 )
-from wb.ingest import input_guardrail_blocked
+from wb.guardrails import check_input
 from wb.llm import LLMUnavailable
 from wb.output import result_to_answer
 from wb.tools import ToolCallLimitExceeded
@@ -72,6 +72,7 @@ class GateDeps:
     judge: Judge
     cfg: dict[str, Any]
     validate: Validator = validation.validate
+    deadline: float | None = None                 # time.monotonic() value by which every task must be done
 
 
 @dataclass
@@ -117,15 +118,19 @@ async def _process(task: Task, deps: GateDeps, sm: TaskStateMachine, trace: Task
     gate = deps.cfg["gate"]
     max_corrections: int = gate["max_corrections"]
 
-    if input_guardrail_blocked(task):
-        sm.to(TaskState.REFUSED)
-        trace.error = "SECURITY_REFUSAL"
-        return TaskError(id=task.id, code="SECURITY_REFUSAL", message="input guardrail")
+    guard = check_input(task, deps.cfg)
+    if guard.blocked:
+        code = guard.code or "SECURITY_REFUSAL"
+        sm.to(TaskState.REFUSED if code == "SECURITY_REFUSAL" else TaskState.FAILED)
+        trace.error = code
+        return TaskError(id=task.id, code=code, message=f"input guardrail: {guard.reason}")
 
     session = deps.executor.open_session(task)
     trace.session_id = session.session_id
     sm.to(TaskState.PROCESSING)
-    candidate = await _executor_step(session.run(), gate["cycle_timeout_s"])
+    if not budget.can_fit_cycle(deps.deadline):
+        raise _Fail("TIME_BUDGET", "no time left to start this task")
+    candidate = await _executor_step(session.run(), budget.cycle_timeout(deps.cfg, deps.deadline))
     last_feedback: Feedback | None = None
 
     while True:
@@ -148,12 +153,15 @@ async def _process(task: Task, deps: GateDeps, sm: TaskStateMachine, trace: Task
 
         if trace.corrections_used >= max_corrections:
             raise _Fail("JUDGE_REJECTION_LIMIT", f"rejected after {max_corrections} corrections")
+        if not budget.can_fit_cycle(deps.deadline):
+            raise _Fail("TIME_BUDGET", "no time left for another correction")
         sm.to(TaskState.REVISION)
         trace.corrections_used += 1
         trace.feedback.append([i.issue_id for i in feedback.issues])
         last_feedback = feedback
         assert session.session_id == trace.session_id, "revision must go to the originating session"
-        candidate = await _executor_step(session.revise(frozen, feedback), gate["cycle_timeout_s"])
+        candidate = await _executor_step(session.revise(frozen, feedback),
+                                         budget.cycle_timeout(deps.cfg, deps.deadline))
 
     sm.to(TaskState.FINAL_VALIDATION)
     if frozen.content_hash() != h or h != trace.attempts[-1]:

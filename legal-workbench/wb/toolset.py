@@ -19,6 +19,13 @@ LLM_TOOLS: dict[str, ToolSpec] = {
         ToolSpec("extract_requirements",
                  "Checklist of what the original request asks for, one item per part. Call it first.",
                  llm_tools.ExtractRequirementsArgs, llm_tools.extract_requirements),
+        ToolSpec("assess_against_law",
+                 "Assess clauses, draft sentences or claims against retrieved passages: consistent, "
+                 "potential_conflict, missing_required_element or insufficient_information.",
+                 llm_tools.AssessArgs, llm_tools.assess_against_law),
+        ToolSpec("check_coverage",
+                 "Check which checklist items a draft answer does not cover yet.",
+                 llm_tools.CoverageArgs, llm_tools.check_coverage),
     )
 }
 
