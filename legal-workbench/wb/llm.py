@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import re
 import time
@@ -82,6 +83,7 @@ class UsageMeter:
 
 
 USAGE = UsageMeter()
+log = logging.getLogger(__name__)
 
 
 # --------------------------------------------------------------------------- tokens-per-minute pacing
@@ -207,6 +209,9 @@ class LLMClient:
                 raise LLMBadOutput(f"unexpected response shape: {resp.text[:200]}") from exc
             usage = payload.get("usage")
             USAGE.record(model, usage)
+            if not message.get("content") and not message.get("tool_calls"):    # see the Executor's retry
+                log.warning("empty reply from %s: finish_reason=%s usage=%s tools_offered=%s", model,
+                            payload["choices"][0].get("finish_reason"), usage, bool(tools))
             if entry is not None and isinstance(usage, dict) and usage.get("total_tokens"):
                 TokenPacer.settle(entry, int(usage["total_tokens"]))
             return message

@@ -159,3 +159,31 @@ async def test_planning_works_without_a_model_reply(store, rag) -> None:
     session = LLMExecutor(store, rag, llm, _cfg()).open_session(make_task(question=Q))
     result = await session.run()
     assert result.plan == [f"question: {Q}"]
+
+
+async def test_empty_replies_are_asked_again_without_polluting_the_conversation(store, rag) -> None:
+    replies = iter([text(""), text("")])
+
+    def empty_then_work(model, messages, tools):
+        return next(replies, None) or search_then_answer(model, messages, tools)
+
+    llm = _llm(empty_then_work)
+    session = LLMExecutor(store, rag, llm, _cfg(max_steps=3, max_tool_calls=10)).open_session(make_task(question=Q))
+    result = await session.run()
+    assert not result.refused and session.empty_replies == 2
+    assert all(m.get("content") or m.get("tool_calls") for m in session.messages if m["role"] == "assistant")
+    assert session.steps_used <= 3                       # the retries did not use up steps
+
+
+async def test_an_empty_final_reply_is_told_that_tools_are_gone(store, rag) -> None:
+    from wb.executor import TOOLS_UNAVAILABLE
+
+    def empty_until_told(model, messages, tools):
+        if tools is None and messages[-1]["content"] != TOOLS_UNAVAILABLE:
+            return text("")                              # the dropped tool call
+        return search_then_answer(model, messages, tools)
+
+    llm = _llm(empty_until_told)
+    session = LLMExecutor(store, rag, llm, _cfg(max_steps=2, max_tool_calls=10)).open_session(make_task(question=Q))
+    result = await session.run()                         # step 1 searches, step 2 (no tools) is empty once
+    assert not result.refused and session.empty_replies == 1 and session.messages[-2]["content"] == TOOLS_UNAVAILABLE

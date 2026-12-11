@@ -107,6 +107,9 @@ class StubExecutor:
 
 PROPOSAL_LABEL: dict[Language, str] = dict(validation.PROPOSAL_LABEL)  # type: ignore[arg-type]
 MAX_TOOL_MESSAGE_CHARS = 12000
+EMPTY_REPLY_RETRIES = 2      # a reply with neither text nor tool call is asked again, not counted as an answer
+TOOLS_UNAVAILABLE = ("Tools are not available any more: a tool call cannot be made. Write the final JSON object "
+                     "now, starting with {.")
 NO_MORE_TOOLS = ("No more tool calls are available. Reply now with the final JSON object only, using the evidence "
                  "you already have. If it does not support an answer, refuse.")
 MAX_PRESEGMENTED = 3          # attachments segmented before the first model call
@@ -161,6 +164,7 @@ class LLMSession:
         self.plan: list[str] = []
         self.messages: list[dict[str, Any]] = []
         self.steps_used = 0
+        self.empty_replies = 0
 
     # ------------------------------------------------------------------ public
 
@@ -192,9 +196,7 @@ class LLMSession:
             if last and not closed:
                 closed = True
                 self.messages.append({"role": "user", "content": NO_MORE_TOOLS})
-            with usage_label("executor"):
-                reply = await self.llm.chat(self.model, self.messages, tools=None if last else schemas,
-                                            temperature=self.temperature, max_tokens=self.max_tokens)
+            reply = await self._chat(None if last else schemas)
             self.steps_used += 1
             calls = reply.get("tool_calls") or []
             if calls and not last:
@@ -209,6 +211,21 @@ class LLMSession:
                     self.messages.append({"role": "user", "content": f"Your reply could not be used: {problem}\n"
                                           "Reply with the final JSON object only, as specified."})
         raise ExecutorFailed(f"no usable final answer after {self.max_steps} steps: {problem}")
+
+    async def _chat(self, tools: list[dict[str, Any]] | None) -> dict[str, Any]:
+        """One model reply. An empty one (no text, no tool call) is asked again. Without tools, an empty reply is
+        most likely a tool call the server dropped (finish_reason stop, tokens generated, no text), so the model is
+        first told that tools are gone."""
+        for retry in range(1 + EMPTY_REPLY_RETRIES):
+            if retry == 1 and tools is None:
+                self.messages.append({"role": "user", "content": TOOLS_UNAVAILABLE})
+            with usage_label("executor"):
+                reply = await self.llm.chat(self.model, self.messages, tools=tools,
+                                            temperature=self.temperature, max_tokens=self.max_tokens)
+            if reply.get("content") or reply.get("tool_calls"):
+                break
+            self.empty_replies += 1
+        return reply
 
     async def _run_tools(self, reply: dict[str, Any], calls: list[dict[str, Any]]) -> None:
         """Runs the calls that fit under the cap; the others get a tool_limit_reached reply, so every call
