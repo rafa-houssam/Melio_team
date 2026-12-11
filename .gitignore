@@ -1,3 +1,5 @@
-/venv/# Downloaded Journal Officiel PDFs and the challenge document: never committed
+/venv/
+
+# Downloaded Journal Officiel PDFs and the challenge document: never committed
 samples/
 /*.pdf
