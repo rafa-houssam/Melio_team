@@ -191,9 +191,17 @@ bge-m3 in float16, batch 32, 1024 tokens. Measured on the 238-passage Arabic sam
 | Peak GPU memory | 2.6 GB |
 | One question, after loading | 0.02 to 0.08 s |
 
-The full collection averages fewer tokens per passage (French 205, Arabic 219), so expect about
-**9 minutes for the 75,154 French passages and 7 minutes for the 62,522 Arabic ones**. The real
-figures of a build are in `out/index/<lang>/meta.json`:
+**Full build, same machine (2026-12-11), `python pipeline.py embed`:**
+
+| | French | Arabic |
+|---|---|---|
+| Keyword (BM25) index | 81,377 chunks in 12 s | 69,665 chunks in 18 s |
+| Vectors | 75,154 in 528 s (**8.8 min**, 142 passages/s) | 62,522 in 528 s (**8.8 min**, 118 passages/s) |
+| Index on disk (`out/index/<lang>`) | 168 MB | 144 MB |
+
+About 18 minutes in all. `python smoke_test.py` then passes every check in both languages: loading takes
+about 20 s (collection, keyword indexes, model on the GPU), and a search 0.03 to 0.13 s. The figures of a
+build are in `out/index/<lang>/meta.json`:
 
 ```
 python -c "import json; [print(l, json.load(open(f'out/index/{l}/meta.json'))) for l in ('fr', 'ar')]"
