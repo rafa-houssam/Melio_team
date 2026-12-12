@@ -253,3 +253,29 @@ def test_marks_are_dropped_when_citations_do_not_line_up() -> None:
     answer = {"answer": "Texte [[JO-FR-2026-018-T05-A10]].", "refused": False, "passages": ["JO-FR-2026-018-T05-A10"],
               "citations": []}
     assert with_sources(answer).answer == "Texte."
+
+
+def test_the_tone_line_follows_the_pick_then_the_profile() -> None:
+    from mizan_api.workbench import TONES, tone_line
+    assert tone_line("pro", "citizen") == TONES["pro"]                 # the pick wins
+    assert tone_line("auto", "student") == TONES["student"]            # auto: the profile's role
+    assert tone_line("auto", None) == "" and tone_line("weird", "pro") == ""
+    assert all("citations stay the same" in t for t in TONES.values())
+
+
+def test_the_reader_style_reaches_the_executor_prompt_only_when_set() -> None:
+    from wb.executor import ANSWER_STYLE
+    assert ANSWER_STYLE.get() == ""                                    # the run command never sets it
+    token = ANSWER_STYLE.set("The reader is a lawyer.")
+    try:
+        assert ANSWER_STYLE.get() == "The reader is a lawyer."
+    finally:
+        ANSWER_STYLE.reset(token)
+
+
+def test_a_drafting_request_is_recognised() -> None:
+    from mizan_api.workbench import is_drafting
+    assert is_drafting("Rédige le règlement intérieur de mon entreprise")
+    assert is_drafting("اكتب لي عقد عمل لموظف")
+    assert not is_drafting("Un magistrat a-t-il le droit d'enseigner à l'université ?")
+    assert not is_drafting("Quel est le règlement applicable aux piscines ?")

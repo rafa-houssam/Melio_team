@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from mizan_api.followup import Condenser, Turn
+from mizan_api.insights import DemoTopics, Suggester, TopicClassifier
 from mizan_api.moderation import Classifier, DemoClassifier
 from mizan_api.schemas import SourceCitation, WorkbenchAnswer
 from mizan_api.settings import REPO
@@ -34,6 +35,45 @@ _SPACE_BEFORE = re.compile(r"[ \t]+(?=[.,](?:\s|$))")                    # left 
 _REPEAT = re.compile(r"(\[\[(\d+)\]\])(?:\s*\[\[\2\]\])+")                  # the same source twice in a row
 
 
+_SAME = " Only the tone and the level of explanation change: the facts, the claims and the citations stay the same."
+TONES = {
+    "citizen": "The reader has no legal training and needs help. Use plain everyday words, explain each legal term in a "
+               "few words, and end with the practical next step (where to go, what to bring)." + _SAME,
+    "student": "The reader is a law student. Name each text and article precisely and show how the rule is built "
+               "(text, article, conditions, exceptions), in a clear teaching tone." + _SAME,
+    "business": "The reader runs a business. Lead with what they must do: obligations, deadlines, costs and sanctions, "
+                "as a short practical list." + _SAME,
+    "pro": "The reader is a lawyer verifying a point. Be precise and concise, use legal terms, give exact references "
+           "and any exception or later change to the text; no basic explanations." + _SAME,
+}
+
+
+DRAFT_ASK = re.compile(r"\br[ée]dig|\b[ée]cri[srv]|\bpr[ée]pare|\b[ée]tabli[rs]|\bdraft|\bwrite\b|\bmod[èe]le de|"
+                       r"اكتب|أكتب|حرر|حرّر|صياغة|صغ لي|أعد لي|إعداد|نموذج", re.IGNORECASE)
+DRAFT_DOC = re.compile(r"r[èe]glement|contrat|politique|charte|convention|statuts|lettre|note de service|courrier|"
+                       r"proc[ée]dure|policy|contract|rules|نظام|عقد|لائحة|ميثاق|مذكرة|اتفاقية|رسالة|طلب", re.IGNORECASE)
+DRAFT_LINE = ("This request asks you to WRITE a document. Refusing is not allowed here, even if no retrieved text gives a "
+              "model or lists its contents: deliver the complete document now (title, then its articles), cite a passage "
+              "only where a clause rests on one, write every other clause as a proposal, and turn any of the user's wishes "
+              "that the retrieved law forbids into its lawful version with a short note. Keep the research short: about 6 "
+              "searches, then write. Give each clause of the document as a claim: kind `proposal` when it rests on no "
+              "passage (no label needed in a document), `legal_rule` with its chunk_id when it does.")
+
+
+def is_drafting(question: str) -> bool:
+    """A request to write a document (internal rules, a contract, a letter...), not a question about the law."""
+    return bool(DRAFT_ASK.search(question) and DRAFT_DOC.search(question))
+
+
+def tone_line(tone: str | None, role: str | None) -> str:
+    """The reader's tone for the prompt: the one picked in the chat, or "auto" = the profile's role. "" = none."""
+    if tone in TONES:
+        return TONES[tone]
+    if tone in (None, "", "auto") and role in TONES:
+        return TONES[role]
+    return ""
+
+
 class NotReady(Exception):
     pass
 
@@ -45,6 +85,8 @@ class Workbench:
         self.deps: Any = None
         self.condenser: Condenser | None = None       # follow-ups; None in mock mode (asked as they come)
         self.classifier: Any = None                   # moderation: the fast model, or a demo rule in mock mode
+        self.topics: Any = DemoTopics()               # the legal domain of a question (fast model in real mode)
+        self.suggester: Suggester | None = None       # help cards per domain; built-in questions in mock mode
         self.error: str | None = None
 
     @property
@@ -67,6 +109,8 @@ class Workbench:
                 llm = make_llm(self.cfg)
                 self.condenser = Condenser(llm, self.cfg["llm"]["fast_model"])
                 self.classifier = Classifier(llm, self.cfg["llm"]["fast_model"])
+                self.topics = TopicClassifier(llm, self.cfg["llm"]["fast_model"])
+                self.suggester = Suggester(llm, self.cfg["llm"]["fast_model"])
             else:
                 self.classifier = DemoClassifier()
             log.info("workbench ready (%s)", self.mode)
@@ -75,7 +119,7 @@ class Workbench:
             log.exception("workbench failed to start")
 
     async def ask(self, question: str, files: list[tuple[str, bytes]], lang: str,
-                  history: list[Turn] | None = None) -> WorkbenchAnswer:
+                  history: list[Turn] | None = None, style: str = "") -> WorkbenchAnswer:
         """One chat message. With `history` (the earlier turns), a follow-up is first made standalone."""
         if not self.ready:
             raise NotReady(self.error or "the workbench is still loading")
@@ -99,7 +143,18 @@ class Workbench:
             else:
                 entry["question"] = asked
             (folder / "tasks.json").write_text(json.dumps([entry], ensure_ascii=False), encoding="utf-8")
-            await run_all(str(folder / "tasks.json"), str(folder / "answers.json"), deps=self.deps, cfg=self.cfg)
+            from wb.executor import ANSWER_STYLE
+            from wb.validation import DRAFTING
+
+            drafting = is_drafting(asked)                # a document to write: never a refusal for lack of a model
+            if drafting:
+                style = (style + "\n\n" + DRAFT_LINE).strip()
+            token, dtoken = ANSWER_STYLE.set(style), DRAFTING.set(drafting)   # this request only
+            try:
+                await run_all(str(folder / "tasks.json"), str(folder / "answers.json"), deps=self.deps, cfg=self.cfg)
+            finally:
+                ANSWER_STYLE.reset(token)
+                DRAFTING.reset(dtoken)
             answer = json.loads((folder / "answers.json").read_text(encoding="utf-8"))[0]
         out = with_sources(answer, getattr(self.deps.executor, "store", None))
         out.asked = asked if asked != question else None

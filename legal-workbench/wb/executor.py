@@ -13,6 +13,7 @@ import asyncio
 import itertools
 import json
 import re
+from contextvars import ContextVar
 from typing import Any, get_args
 
 from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
@@ -39,6 +40,9 @@ _NOTHING: dict[Language, str] = {
     "en": "No legal text answering this request was found.",
 }
 
+
+# The chat sets the reader's profile per request (mizan_api); the run command never does, so its answers do not change.
+ANSWER_STYLE: ContextVar[str] = ContextVar("answer_style", default="")
 
 class StubSession:
     """One per task. Keeps its evidence across run() and every revise(), like the real session will."""
@@ -297,6 +301,8 @@ class LLMSession:
             max_tool_calls=self.registry.max_calls)
         if self.cfg["executor"].get("answer_format", "plain") == "markdown":     # the chat; competition: plain
             prompt += load_prompt("executor_markdown")
+        if style := ANSWER_STYLE.get():                                               # the chat's tone; never set by the run command
+            prompt += "\n\n## Reader\n\n" + style
         return prompt
 
     def _request_message(self, segmented: list[dict[str, Any]] | None = None) -> str:

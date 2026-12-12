@@ -60,3 +60,11 @@ def test_wrong_language_is_caught(store) -> None:
 ])
 def test_language_problem(text, lang, ok) -> None:
     assert (language_problem(text, lang) is None) is ok
+
+
+def test_length_and_format_items_are_not_checked_by_shared_words() -> None:
+    from wb.validation import uncovered_items
+    plan = ["Résumer le décret exécutif 26-107 et son objet", "Maximiser 150 mots dans la réponse finale",
+            "Présenter sous forme de tableau comparatif détaillé"]
+    assert uncovered_items(plan, "Le décret 26-107 fixe la certification des aérodromes.") == []
+

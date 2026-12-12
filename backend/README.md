@@ -76,6 +76,25 @@ offence is flagged (questions about the law are not). A user with `MIZAN_FLAG_TH
 accounts named in `MIZAN_ADMINS` (they sign in as usual; the menu then shows "Modération"). They confirm or
 dismiss each flag, prepare a dossier, download it and record its transmission. Nothing is sent automatically.
 
+Each flag keeps the IP address the request came from; the dashboard shows each user's e-mail and addresses,
+and the dossier lists them. Behind a reverse proxy, set `MIZAN_TRUST_PROXY=on` to take the address from
+`X-Forwarded-For` (off by default: any client could send that header). The dashboard's charts come from
+`GET /api/admin/overview` (`charts`).
+
+Demo data for a presentation: `python scripts/demo_moderation.py` adds fictional `demo_*` accounts (they cannot
+sign in; `example.com` e-mails, documentation-only IP ranges) and their flags over the last 30 days;
+`python scripts/demo_moderation.py --remove` deletes exactly those.
+
+## Trends: what people ask about
+
+After each answer the fast model files the question under one legal domain (labour, tax, companies, housing,
+family...; a keyword rule in mock mode). `GET /api/trends?lang=fr|ar` returns the domains asked about the most
+in the last 30 days, each with a help card: a one-line summary and three starter questions written by the fast
+model from recent questions in that domain (cached 6 hours, never legal statements, personal details left out,
+checked to be in the page's language; built-in questions otherwise). The chat's home shows them as "Sujets du
+moment"; the admin dashboard shows the counts ("Ce que les utilisateurs demandent"). Questions are kept 30 days
+for the cards, then only their domain is kept. Code: `mizan_api/insights.py`.
+
 ## PDF export
 
 "Enregistrer en PDF" (under each answer) and "Exporter la conversation (PDF)" (user menu) call
@@ -83,3 +102,8 @@ dismiss each flag, prepare a dossier, download it and record its transmission. N
 WeasyPrint needs Pango: on Linux `apt install libpango-1.0-0 libpangoft2-1.0-0`; on Windows install MSYS2, then
 `pacman -S mingw-w64-ucrt-x86_64-pango` (found in `C:/msys64/ucrt64/bin`, or set `MIZAN_PDF_DLLS`). Without it
 the endpoint answers 503 and the rest of the app works.
+
+A drafted document (internal rules, a policy, a contract...) also gets "Télécharger le document (PDF)":
+`POST /api/export/document` renders `mizan_api/pdf/document.html`: the document's title and text, a signature
+block, and a "Base légale" annex with each cited article, its gazette issue, page and an excerpt. Both
+templates share `mizan_api/pdf/_style.html`.

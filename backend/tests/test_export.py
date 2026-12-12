@@ -73,3 +73,22 @@ def test_the_export_needs_a_session_and_an_exchange(client) -> None:
         assert r.headers["content-disposition"].startswith('attachment; filename="mizan-MZN-')
     else:
         assert r.status_code == 503
+
+
+def test_the_document_title_is_taken_from_a_heading_that_names_a_document() -> None:
+    from mizan_api.export import split_title
+    title, body = split_title("Voici le projet.\n\n### Règlement intérieur de la SARL Exemple\n\n#### Article 1\nObjet [[1]].")
+    assert title == "Règlement intérieur de la SARL Exemple" and "Article 1" in body
+    assert "Règlement intérieur" not in body and "Voici" not in body        # the chat's lead-in is left out
+    assert split_title("### Conditions\nSans titre de document.")[0] is None
+
+
+@needs_pdf
+def test_a_drafted_document_renders_with_its_legal_basis(client) -> None:
+    token = client.post("/api/auth/signup", json={"username": "amina", "password": "secret1"}).json()["access_token"]
+    body = {"lang": "fr", "answer": "### Règlement intérieur\n\n#### Article 1 — Horaires\nLa durée du travail est fixée [[1]].",
+            "citations": [{"text": "Loi n° 23-02", "article": "Article 43", "page": 5, "highlight": ["Extrait."]}]}
+    r = client.post("/api/export/document", json=body, headers={"Authorization": f"Bearer {token}"})
+    assert r.status_code == 200 and r.content.startswith(b"%PDF")
+    assert 'filename="mizan-projet-MZN-' in r.headers["content-disposition"]
+    assert client.post("/api/export/document", json=body).status_code == 401

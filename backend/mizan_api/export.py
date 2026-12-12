@@ -29,7 +29,16 @@ LABELS = {
                "notice": "Ce document reproduit des réponses générées automatiquement à partir des textes publiés au Journal "
                       "Officiel de la République algérienne. Il ne constitue pas un avis juridique ; vérifiez les textes en "
                       "vigueur et consultez un professionnel du droit avant toute décision.",
-               "sample": "Document d’exemple : contenu de démonstration."},
+               "sample": "Document d’exemple : contenu de démonstration.",
+               "draft_head": "Projet de document", "draft_kicker": "Projet rédigé avec Mizan",
+               "draft_foot": "Projet — à faire relire avant adoption", "draft_made": "Établi le",
+               "draft_default": "Projet de document", "sign_date": "Fait à …………, le …………",
+               "sign_by": "Signature et cachet", "annex_t": "Base légale",
+               "annex_sub": "Textes du Journal Officiel sur lesquels reposent les dispositions numérotées [n] du document.",
+               "draft_notice": "Ce projet a été rédigé automatiquement à partir des textes publiés au Journal Officiel de la "
+                               "République algérienne. Les dispositions suivies d’un numéro [n] reposent sur le texte cité en "
+                               "annexe ; les clauses présentées comme des propositions sont des choix de rédaction, non des "
+                               "obligations légales. Faites relire ce document par un professionnel du droit avant de l’adopter."},
     "ar": {"kicker": "ميزان · منصة العمل القانوني الجزائرية", "title": "محضر استشارة قانونية",
                "lede": "الأسئلة المطروحة والإجابات المقدَّمة، مع النصوص والمواد المستشهد بها من الجريدة الرسمية.",
                "user": "المستخدم", "email": "البريد الإلكتروني", "session": "المرجع", "exported": "تاريخ التصدير",
@@ -37,7 +46,15 @@ LABELS = {
                "ref": "المرجع", "p": "ص.", "page": "الصفحة", "notice_t": "تنبيه",
                "notice": "تتضمن هذه الوثيقة إجابات مولَّدة آليًا انطلاقًا من النصوص المنشورة في الجريدة الرسمية للجمهورية "
                       "الجزائرية. ولا تُعدّ استشارة قانونية؛ يُرجى التحقق من النصوص السارية واستشارة مختص قبل اتخاذ أي قرار.",
-               "sample": "وثيقة نموذجية: محتوى تجريبي."},
+               "sample": "وثيقة نموذجية: محتوى تجريبي.",
+               "draft_head": "مشروع وثيقة", "draft_kicker": "مشروع محرَّر بواسطة ميزان",
+               "draft_foot": "مشروع — يُراجَع قبل اعتماده", "draft_made": "أُعدّ في",
+               "draft_default": "مشروع وثيقة", "sign_date": "حرر بـ …………، في …………",
+               "sign_by": "التوقيع والختم", "annex_t": "الأساس القانوني",
+               "annex_sub": "نصوص الجريدة الرسمية التي تستند إليها الأحكام المرقَّمة [n] في الوثيقة.",
+               "draft_notice": "حُرِّر هذا المشروع آليًا انطلاقًا من النصوص المنشورة في الجريدة الرسمية للجمهورية الجزائرية. "
+                               "تستند الأحكام المتبوعة برقم [n] إلى النص المذكور في الملحق؛ أما البنود المقدَّمة كاقتراحات "
+                               "فهي اختيارات تحرير وليست التزامات قانونية. يُرجى عرض هذه الوثيقة على مختص قبل اعتمادها."},
 }
 MONTHS = {"fr": ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre",
                  "novembre", "décembre"],
@@ -174,4 +191,40 @@ def render_pdf(exchanges: list[dict[str, Any]], user: dict[str, str | None], lan
     html = env.get_template("template.html").render(
         lang=lang, L=LABELS[lang], session_id=ref, exported_at=long_date(now, lang), sample=False, exchanges=items,
         user={"username": user.get("name") or user.get("username") or "", "email": user.get("email") or ""})
+    return weasyprint.HTML(string=html, base_url=str(HERE)).write_pdf(), ref
+
+
+_TITLE_WORDS = re.compile(r"règlement|reglement|contrat|politique|charte|note|convention|statuts|attestation|lettre|"
+                          r"procédure|code de|نظام|عقد|لائحة|ميثاق|مذكرة|اتفاقية|قانون أساسي|رسالة|إجراء", re.IGNORECASE)
+
+
+def split_title(answer: str) -> tuple[str | None, str]:
+    """The document's title (a Markdown heading that names a document, e.g. "### Règlement intérieur") and the
+    text after it. None (and the whole text) when the answer has no such heading."""
+    for m in re.finditer(r"^\s*#{1,6}\s+(.+?)\s*$", answer, re.MULTILINE):
+        title = re.sub(r"\*\*|\[\[\d+\]\]", "", m.group(1)).strip()
+        if _TITLE_WORDS.search(title) and len(title) <= 140:
+            return title, answer[m.end():].strip()      # the chat's lead-in before the title is not part of it
+    return None, answer
+
+
+def render_document(answer: str, citations: list[dict[str, Any]], user: dict[str, str | None], lang: str,
+                    title: str | None = None, now: datetime | None = None) -> tuple[bytes, str]:
+    """A drafted document (internal rules, a policy, a contract...) as a PDF: title, the text with [n] marks, a
+    signature block, and the legal basis in an annex. Same engine and fonts as the consultation report."""
+    from jinja2 import Environment, FileSystemLoader, select_autoescape
+
+    weasyprint = _weasyprint()
+    lang = lang if lang in LABELS else "fr"
+    now = now or datetime.now(UTC)
+    ref = reference(now)
+    found, body = split_title(answer)
+    env = Environment(loader=FileSystemLoader(HERE), autoescape=select_autoescape(["html"]))
+    env.filters["css"] = _css
+    html = env.get_template("document.html").render(
+        lang=lang, L=LABELS[lang], ref=ref, exported_at=long_date(now, lang, time=False),
+        title=(title or found or LABELS[lang]["draft_default"])[:140], body_html=answer_html(body),
+        user={"username": user.get("name") or user.get("username") or ""},
+        citations=[{"text": c.get("text", ""), "article": c.get("article", ""), "jo": c.get("jo") or "",
+                    "page": c.get("page"), "excerpt": excerpt(c.get("highlight") or [])} for c in citations])
     return weasyprint.HTML(string=html, base_url=str(HERE)).write_pdf(), ref

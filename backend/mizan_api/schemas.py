@@ -113,6 +113,15 @@ class ExportExchange(BaseModel):
     citations: list[ExportCitation] = Field(default=[], max_length=60)
 
 
+class DocumentExport(BaseModel):
+    """A drafted document from the chat, to save as a PDF document (not as a consultation report)."""
+
+    lang: Literal["fr", "ar"] = "fr"
+    answer: str = Field(min_length=1, max_length=60000)
+    title: str | None = Field(default=None, max_length=140)
+    citations: list[ExportCitation] = Field(default=[], max_length=60)
+
+
 class ExportRequest(BaseModel):
     """What the page sends to save the chat (or one answer) as a PDF."""
 

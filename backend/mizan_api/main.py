@@ -20,12 +20,14 @@ from fastapi.staticfiles import StaticFiles
 
 from mizan_api import google
 from mizan_api.db import User, UsernameTaken, UserStore
-from mizan_api.export import ExportUnavailable, render_pdf
+from mizan_api.export import ExportUnavailable, render_document, render_pdf
 from mizan_api.followup import parse_history
+from mizan_api.insights import InsightStore, fallback_card, label
 from mizan_api.moderation import ModerationStore, Verdict, report_text
 from mizan_api.pdfs import NotAnIssue, PdfLibrary, Unavailable
 from mizan_api.schemas import (
     Credentials,
+    DocumentExport,
     ExportRequest,
     FlagReview,
     Profile,
@@ -37,7 +39,7 @@ from mizan_api.schemas import (
 )
 from mizan_api.security import check_password, hash_password, make_token, read_token
 from mizan_api.settings import Settings
-from mizan_api.workbench import DOCUMENT_TYPES, NotReady, Workbench, is_security_refusal
+from mizan_api.workbench import DOCUMENT_TYPES, NotReady, Workbench, is_security_refusal, tone_line
 
 log = logging.getLogger(__name__)
 bearer = HTTPBearer(auto_error=False)
@@ -75,6 +77,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     workbench = Workbench(settings.workbench_mode, settings.workbench_config)
     pdfs = PdfLibrary(settings.pdf_dir, settings.pdf_cache)
     moderation = ModerationStore(settings.db_path, settings.flag_threshold, settings.flag_window_days)
+    insights = InsightStore(settings.db_path)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -84,6 +87,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(title="Mizan API", version="0.1.0", lifespan=lifespan)
     app.state.settings, app.state.users, app.state.workbench, app.state.pdfs = settings, users, workbench, pdfs
     app.state.moderation = moderation
+    app.state.insights = insights
     app.state.google_transport = None                  # tests replace Google with a mock transport
 
     def out(user: User) -> UserOut:
@@ -163,24 +167,35 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def health() -> dict[str, object]:
         return {"ok": True, "workbench": "ready" if workbench.ready else (workbench.error or "loading")}
 
-    async def moderate(user_id: int, question: str, lang: str, answer: WorkbenchAnswer) -> None:
+    def client_ip(request: Request) -> str | None:
+        """The requester's address; X-Forwarded-For only behind a trusted proxy (anyone can send the header)."""
+        if settings.trust_proxy and (fwd := request.headers.get("x-forwarded-for")):
+            return fwd.split(",")[0].strip() or None
+        return request.client.host if request.client else None
+
+    async def moderate(user_id: int, question: str, lang: str, answer: WorkbenchAnswer, ip: str | None = None) -> None:
         """After the answer is sent: flag a request for help to commit an offence, or one the pipeline refused
         as an attempt to manipulate it. Never raises (the user already has the answer)."""
+        if question.strip() and not is_security_refusal(answer):
+            try:                                        # what people ask about: the domain only is counted
+                insights.add(user_id, lang, await workbench.topics.domain(question), question)
+            except Exception:
+                log.exception("topic not recorded")
         try:
             if is_security_refusal(answer):
                 moderation.add(user_id, question, lang, Verdict(flag=True, category="manipulation", severity="low",
-                               reason="refused by the pipeline as an attempt to manipulate it"), "security_refusal")
+                               reason="refused by the pipeline as an attempt to manipulate it"), "security_refusal", ip)
                 return
             if settings.moderation and question.strip() and workbench.classifier is not None:
                 verdict = await workbench.classifier.check(question)
                 if verdict is not None:
-                    moderation.add(user_id, question, lang, verdict, "classifier")
+                    moderation.add(user_id, question, lang, verdict, "classifier", ip)
         except Exception:
             log.exception("moderation failed")
 
     @app.post("/api/workbench")
-    async def ask(user: Me, background: BackgroundTasks, question: Annotated[str, Form()] = "", lang: Annotated[str, Form()] = "fr",
-                  history: Annotated[str, Form()] = "",
+    async def ask(user: Me, background: BackgroundTasks, request: Request, question: Annotated[str, Form()] = "", lang: Annotated[str, Form()] = "fr",
+                  history: Annotated[str, Form()] = "", tone: Annotated[str, Form()] = "auto",
                   files: Annotated[list[UploadFile] | None, File()] = None) -> WorkbenchAnswer:
         """One chat message. `history`: the earlier turns of this chat, a JSON list of {question, answer}
         (the last 4 are used), so that a follow-up question is understood."""
@@ -199,11 +214,36 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             documents.append((f.filename or "document", data))
         lang = lang if lang in ("fr", "ar") else "fr"
         try:
-            answer = await workbench.ask(question.strip(), documents, lang, parse_history(history))
+            answer = await workbench.ask(question.strip(), documents, lang, parse_history(history),
+                                         tone_line(tone, user.role))
         except NotReady as exc:
             raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(exc)) from None
-        background.add_task(moderate, user.id, answer.asked or question.strip(), lang, answer)
+        background.add_task(moderate, user.id, answer.asked or question.strip(), lang, answer, client_ip(request))
         return answer
+
+    @app.get("/api/trends")
+    async def trends(_: Me, lang: str = "fr") -> dict[str, object]:
+        """The legal domains asked about the most (30 days), each with a help card: a summary and starter
+        questions written by the fast model from recent questions (cached), or built-in questions."""
+        lang = "ar" if lang == "ar" else "fr"
+        top = [t for t in insights.top(limit=6) if t["domain"] != "other"][:4]
+
+        async def card(domain: str) -> dict[str, object]:
+            c = insights.cached_card(domain, lang)
+            if c is None and workbench.suggester is not None:
+                recent = insights.recent_questions(domain, lang)
+                try:
+                    c = await asyncio.wait_for(workbench.suggester.card(domain, lang, recent), timeout=12)
+                except TimeoutError:
+                    c = None
+                if c is not None:
+                    insights.save_card(domain, lang, c)
+            c = c or fallback_card(domain, lang)
+            return {"summary": c.summary, "questions": c.questions, "ai": c.summary != ""}
+
+        cards = await asyncio.gather(*(card(t["domain"]) for t in top))
+        return {"total": insights.total(), "domains": [{**t, "label": label(t["domain"], lang), **c}
+                                                       for t, c in zip(top, cards, strict=True)]}
 
     @app.post("/api/export/pdf")
     async def export_pdf(body: ExportRequest, user: Me) -> Response:
@@ -217,6 +257,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "PDF export is not available on this server") from None
         return Response(pdf, media_type="application/pdf",
                         headers={"Content-Disposition": f'attachment; filename="mizan-{ref}.pdf"'})
+
+    @app.post("/api/export/document")
+    async def export_document(body: DocumentExport, user: Me) -> Response:
+        """A drafted document (internal rules, policy, contract...) as a PDF ready to review and sign."""
+        try:
+            pdf, ref = await asyncio.to_thread(
+                render_document, body.answer, [c.model_dump() for c in body.citations],
+                {"username": user.username, "name": user.display_name}, body.lang, body.title)
+        except ExportUnavailable as exc:
+            log.error("%s", exc)
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "PDF export is not available on this server") from None
+        return Response(pdf, media_type="application/pdf",
+                        headers={"Content-Disposition": f'attachment; filename="mizan-projet-{ref}.pdf"'})
 
     @app.get("/api/pdf")
     async def pdf(url: str) -> FileResponse:
@@ -244,7 +297,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def admin_overview(_: Admin) -> dict[str, object]:
         """Users to review (the rule: settings.flag_threshold flags in flag_window_days, or a high-severity or
         confirmed flag) and counts."""
-        return {"stats": moderation.stats(), "suspects": moderation.suspects(),
+        charts = {**moderation.charts(), "domains": [{**t, "label": label(t["domain"], "fr")} for t in insights.top(limit=10)],
+                  "questions": insights.total()}
+        return {"stats": moderation.stats(), "suspects": moderation.suspects(), "charts": charts,
                 "rule": {"threshold": settings.flag_threshold, "window_days": settings.flag_window_days}}
 
     @app.get("/api/admin/flags")

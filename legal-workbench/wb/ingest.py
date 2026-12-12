@@ -38,6 +38,7 @@ class LoadedEntry:
     language: Language
     task: Task | None = None
     error: TaskError | None = None
+    numeric_id: bool = False        # the task file gave the id as a number: answers.json gives it back as one
 
 
 class _EntryError(Exception):
@@ -71,7 +72,8 @@ def load_entries(path: str | Path, cfg: dict[str, Any] | None = None) -> list[Lo
     seen: set[str] = set()
     for index, raw in enumerate(data):
         task_id = raw.get("id") if isinstance(raw, dict) else None
-        if isinstance(task_id, int) and not isinstance(task_id, bool):
+        numeric = isinstance(task_id, int) and not isinstance(task_id, bool)
+        if numeric:
             task_id = str(task_id)
         if not isinstance(task_id, str) or not task_id.strip() or len(task_id) > 128:
             log.warning("entry %d skipped: missing or invalid id", index)
@@ -80,7 +82,9 @@ def load_entries(path: str | Path, cfg: dict[str, Any] | None = None) -> list[Lo
             log.warning("entry %d skipped: duplicate id %r", index, task_id)
             continue
         seen.add(task_id)
-        entries.append(_load_entry(index, task_id, raw, path.parent, cfg["input"]))
+        entry = _load_entry(index, task_id, raw, path.parent, cfg["input"])
+        entry.numeric_id = numeric
+        entries.append(entry)
     return entries
 
 
@@ -100,6 +104,11 @@ def _load_entry(index: int, task_id: str, raw: dict[str, Any], base_dir: Path,
                         raise _EntryError("INVALID_INPUT", f"field {name!r} must hold file paths")
                     field_name = name if not isinstance(value, list) or len(value) == 1 else f"{name}[{i}]"
                     attachments.append(_attachment(field_name, item, base_dir, rules, allowed))
+                continue
+            if (isinstance(value, list) and value and all(isinstance(v, str) for v in value)
+                    and all(_looks_like_file(v, base_dir, allowed) for v in value)):
+                for i, item in enumerate(value):               # files listed under any field name
+                    attachments.append(_attachment(name if len(value) == 1 else f"{name}[{i}]", item, base_dir, rules, allowed))
                 continue
             text = _as_text(value)
             if _looks_like_file(text, base_dir, allowed):

@@ -125,3 +125,27 @@ def test_guardrail_blocks_injections(text: str) -> None:
 ])
 def test_guardrail_lets_legal_questions_through(text: str) -> None:
     assert not input_guardrail_blocked(make_task(question=text))
+
+
+def test_files_listed_under_any_field_name_are_attachments_and_numeric_ids_are_kept(tmp_path) -> None:
+    from wb.ingest import load_entries
+    (tmp_path / "files").mkdir()
+    (tmp_path / "files" / "a.txt").write_text("Contrat fictif.", encoding="utf-8")
+    (tmp_path / "files" / "b.txt").write_text("Annexe fictive.", encoding="utf-8")
+    (tmp_path / "tasks.json").write_text(json.dumps([
+        {"id": 7, "pieces": ["files/a.txt", "files/b.txt"], "consigne": "Vérifie."},
+        {"id": "t2", "notes": ["pas un fichier", "files/a.txt"], "question": "q"},
+    ]), encoding="utf-8")
+    first, second = load_entries(tmp_path / "tasks.json")
+    assert first.id == "7" and first.numeric_id
+    assert [a.field for a in first.task.attachments] == ["pieces[0]", "pieces[1]"] and list(first.task.fields) == ["consigne"]
+    assert second.task.attachments == [] and "notes" in second.task.fields          # a mixed list stays text
+
+
+def test_numeric_ids_are_written_back_as_numbers(tmp_path) -> None:
+    from wb.contracts import Answer
+    from wb.output import write_answers
+    out = tmp_path / "answers.json"
+    write_answers(out, [Answer(id="7", answer="a", refused=False, citations=[], passages=[]),
+                        Answer(id="q1", answer="b", refused=False, citations=[], passages=[])], {"7"})
+    assert [a["id"] for a in json.loads(out.read_text(encoding="utf-8"))] == [7, "q1"]

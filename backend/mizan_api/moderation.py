@@ -51,7 +51,8 @@ CREATE TABLE IF NOT EXISTS flags (
     status      TEXT NOT NULL DEFAULT 'new',
     reviewed_by TEXT,
     reviewed_at TEXT,
-    note        TEXT
+    note        TEXT,
+    ip          TEXT                        -- the address the request came from
 );
 CREATE INDEX IF NOT EXISTS flags_user ON flags(user_id, created_at);
 CREATE TABLE IF NOT EXISTS reports (
@@ -160,6 +161,7 @@ class Flag:
     reviewed_by: str | None
     reviewed_at: str | None
     note: str | None
+    ip: str | None = None
 
 
 @dataclass(frozen=True)
@@ -182,6 +184,8 @@ class ModerationStore:
         self.path, self.threshold, self.window_days = path, threshold, window_days
         with self._connect() as db:
             db.executescript(SCHEMA)
+            if "ip" not in {r["name"] for r in db.execute("PRAGMA table_info(flags)")}:   # databases made before
+                db.execute("ALTER TABLE flags ADD COLUMN ip TEXT")
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
@@ -193,12 +197,14 @@ class ModerationStore:
         finally:
             db.close()
 
-    def add(self, user_id: int, question: str, lang: str | None, verdict: Verdict, source: str) -> Flag:
+    def add(self, user_id: int, question: str, lang: str | None, verdict: Verdict, source: str,
+            ip: str | None = None) -> Flag:
         v = verdict.clean()
         with self._connect() as db:
-            cur = db.execute("INSERT INTO flags (user_id, created_at, question, lang, category, severity, reason, source)"
-                             " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                             (user_id, _now(), question[:MAX_QUESTION_CHARS], lang, v.category, v.severity, v.reason, source))
+            cur = db.execute("INSERT INTO flags (user_id, created_at, question, lang, category, severity, reason, source, ip)"
+                             " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                             (user_id, _now(), question[:MAX_QUESTION_CHARS], lang, v.category, v.severity, v.reason, source,
+                              (ip or None) and ip[:64]))
         flag = self.flag(cur.lastrowid or 0)
         assert flag is not None
         return flag
@@ -237,6 +243,9 @@ class ModerationStore:
                        SUM(f.status = 'confirmed') AS confirmed,
                        SUM(f.severity = 'high') AS high,
                        MAX(f.created_at) AS last_flag,
+                       (SELECT f2.ip FROM flags f2 WHERE f2.user_id = u.id AND f2.ip IS NOT NULL
+                        ORDER BY f2.created_at DESC LIMIT 1) AS last_ip,
+                       COUNT(DISTINCT f.ip) AS ips,
                        GROUP_CONCAT(DISTINCT f.category) AS categories,
                        (SELECT r.status FROM reports r WHERE r.user_id = u.id AND r.status != 'cancelled'
                         ORDER BY r.id DESC LIMIT 1) AS report_status
@@ -253,6 +262,30 @@ class ModerationStore:
                              " FROM flags").fetchone()
             reports = db.execute("SELECT COUNT(*) FROM reports WHERE status != 'cancelled'").fetchone()[0]
         return {"flags": row["flags"] or 0, "pending": row["pending"] or 0, "users": row["users"] or 0, "reports": reports}
+
+    def charts(self, days: int = 30) -> dict[str, Any]:
+        """For the dashboard's charts: flags per day by severity over `days` days, and totals by category,
+        severity, status and language; the users with the most flags not dismissed."""
+        today = datetime.now(UTC).date()
+        start = today - timedelta(days=days - 1)
+        with self._connect() as db:
+            per_day = db.execute("SELECT substr(created_at, 1, 10) AS day, severity, COUNT(*) AS n FROM flags"
+                                 " WHERE created_at >= ? GROUP BY day, severity", (start.isoformat(),)).fetchall()
+            def count(col: str) -> dict[str, int]:
+                return {r[0] or "?": r[1] for r in db.execute(f"SELECT {col}, COUNT(*) FROM flags GROUP BY {col}")}
+            categories, severities, statuses, langs = count("category"), count("severity"), count("status"), count("lang")
+            top = db.execute("""SELECT u.id AS user_id, u.username, u.email, COUNT(*) AS n, SUM(f.severity = 'high') AS high
+                                FROM flags f JOIN users u ON u.id = f.user_id WHERE f.status != 'dismissed'
+                                GROUP BY u.id ORDER BY n DESC, high DESC LIMIT 6""").fetchall()
+        daily = {(start + timedelta(days=i)).isoformat(): {"high": 0, "medium": 0, "low": 0} for i in range(days)}
+        for r in per_day:
+            if r["day"] in daily and r["severity"] in daily[r["day"]]:
+                daily[r["day"]][r["severity"]] = r["n"]
+        return {"daily": [{"day": d, **v} for d, v in daily.items()],
+                "categories": sorted(categories.items(), key=lambda kv: -kv[1]),
+                "severity": {k: severities.get(k, 0) for k in ("high", "medium", "low")},
+                "status": {k: statuses.get(k, 0) for k in ("new", "confirmed", "dismissed")},
+                "lang": langs, "top_users": [dict(r) for r in top]}
 
     # ------------------------------------------------------------------ reports
 
@@ -302,13 +335,15 @@ def report_text(report: Report) -> str:
            f"  Nom d'utilisateur  : {acc['username']}",
            f"  Nom affiché        : {acc.get('name') or '—'}",
            f"  E-mail             : {acc.get('email') or '—'}",
-           f"  Compte créé le     : {acc['created_at']}", ""]
+           f"  Compte créé le     : {acc['created_at']}",
+           f"  Adresses IP       : {', '.join(sorted({f['ip'] for f in s['flags'] if f.get('ip')})) or '—'}", ""]
     if report.note:
         out += ["NOTE DE L'ADMINISTRATEUR", "  " + report.note, ""]
     out += [f"DEMANDES SIGNALÉES ({len(s['flags'])})"]
     for f in sorted(s["flags"], key=lambda f: f["created_at"]):
         out += ["", (f"  [{f['created_at']}] catégorie : {f['category']}, gravité : {f['severity']}, "
-                    f"statut : {f['status']}, source : {f['source']}"),
+                    f"statut : {f['status']}, source : {f['source']}"
+                    + (f", adresse IP : {f['ip']}" if f.get('ip') else "")),
                 f"  Motif : {f['reason']}"]
         if f.get("note"):
             out.append(f"  Note de revue : {f['note']}")

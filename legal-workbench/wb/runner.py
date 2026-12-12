@@ -156,7 +156,7 @@ async def run_all(tasks_path: str, out_path: str, deps: GateDeps | None = None,
         return answer
 
     answers = list(await asyncio.gather(*(one(e) for e in entries)))
-    write_answers(out_path, answers)
+    write_answers(out_path, answers, {e.id for e in entries if e.numeric_id})
     if not any(t.error in TRANSIENT for t in traces.values()) and ckpt.exists():
         ckpt.unlink()
 

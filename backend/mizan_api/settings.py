@@ -43,6 +43,7 @@ class Settings:
     flag_threshold: int = 3                 # flags within flag_window_days that list a user for review
     flag_window_days: int = 30
     moderation: bool = True                 # check each question for requests to help commit an offence
+    trust_proxy: bool = False               # behind a reverse proxy: take the client IP from X-Forwarded-For
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -69,4 +70,5 @@ class Settings:
             flag_threshold=int(env("MIZAN_FLAG_THRESHOLD", cls.flag_threshold)),
             flag_window_days=int(env("MIZAN_FLAG_WINDOW_DAYS", cls.flag_window_days)),
             moderation=env("MIZAN_MODERATION", "on").lower() not in ("off", "0", "false", "no"),
+            trust_proxy=env("MIZAN_TRUST_PROXY", "off").lower() in ("on", "1", "true", "yes"),
         )

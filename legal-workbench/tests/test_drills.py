@@ -125,7 +125,7 @@ def test_drill_malformed_entries_via_cli(tmp_path) -> None:
     out = tmp_path / "answers.json"
     assert main([_tasks(tmp_path, tasks), "-o", str(out), "--mode", "mock", "--trace-dir", str(tmp_path / "r")]) == 0
     ids = [a["id"] for a in json.loads(out.read_text(encoding="utf-8"))]
-    assert ids == ["7", "dup", "nested", "nums", "empty", "trav"]
+    assert ids == [7, "dup", "nested", "nums", "empty", "trav"]          # a numeric id comes back as a number
 
 
 def test_drill_unreadable_task_file_exits_2(tmp_path) -> None:

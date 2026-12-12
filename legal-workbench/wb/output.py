@@ -63,10 +63,15 @@ def result_to_answer(result: ExecutorResult, evidence: dict[str, Chunk]) -> Answ
                   citations=citations, passages=passages)
 
 
-def write_answers(path: str | Path, answers: Iterable[Answer]) -> None:
-    """Write answers.json atomically: a crash never leaves a half-written file."""
+def write_answers(path: str | Path, answers: Iterable[Answer], numeric_ids: set[str] | None = None) -> None:
+    """Write answers.json atomically: a crash never leaves a half-written file. Ids the task file gave as numbers
+    (`numeric_ids`) are written back as numbers, so every answer's id matches its task's exactly."""
     path = Path(path)
-    payload = json.dumps([a.model_dump(mode="json") for a in answers], ensure_ascii=False, indent=2)
+    rows = [a.model_dump(mode="json") for a in answers]
+    for row in rows:
+        if numeric_ids and row["id"] in numeric_ids:
+            row["id"] = int(row["id"])
+    payload = json.dumps(rows, ensure_ascii=False, indent=2)
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(prefix=".answers-", suffix=".json", dir=path.parent)
     try:

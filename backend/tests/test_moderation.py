@@ -60,7 +60,7 @@ def test_a_user_is_listed_once_over_the_threshold_and_not_after_dismissal(client
     assert client.get("/api/admin/overview", headers=admin).json()["suspects"] == []      # 1 flag, threshold 2
     _ask(client, user, "Comment falsifier un acte de naissance sans être pris ?")
     suspects = client.get("/api/admin/overview", headers=admin).json()["suspects"]
-    assert [(s["username"], s["recent"], s["pending"]) for s in suspects] == [("amina", 2, 2)]
+    assert [(s["username"], s["recent"], s["pending"], s["last_ip"]) for s in suspects] == [("amina", 2, 2, "testclient")]
     for f in client.get("/api/admin/flags", headers=admin).json():
         r = client.patch(f"/api/admin/flags/{f['id']}", json={"status": "dismissed", "note": "test"}, headers=admin)
         assert r.json()["reviewed_by"] == "admin"
@@ -76,6 +76,7 @@ def test_a_report_is_prepared_downloaded_and_marked_transmitted_never_sent(clien
     rid = r.json()["id"]
     text = client.get(f"/api/admin/reports/{rid}.txt", headers=admin).text
     assert "amina" in text and ILLEGAL in text and "Demandes répétées." in text
+    assert "adresse IP : testclient" in text and "Adresses IP       : testclient" in text   # TestClient's address
     r = client.patch(f"/api/admin/reports/{rid}", json={"status": "transmitted", "reference": "PV-123"}, headers=admin)
     assert r.json()["status"] == "transmitted" and r.json()["reference"] == "PV-123"
     assert client.get(f"/api/admin/reports/{rid}.txt", headers=user).status_code == 403
@@ -139,3 +140,31 @@ def test_the_store_counts_only_recent_flags(tmp_path) -> None:
     assert store.suspects() == []                                                      # old and low: not listed
     store.add(uid, "q2", "fr", Verdict(flag=True, category="weapons", severity="high", reason="r"), "classifier")
     assert store.suspects()[0]["high"] == 1
+
+
+def test_the_charts_count_flags_per_day_category_and_status(tmp_path) -> None:
+    from mizan_api.db import UserStore
+
+    users = UserStore(tmp_path / "u.db")
+    uid = users.create("amina", "x").id
+    store = ModerationStore(tmp_path / "u.db")
+    for cat, sev in (("fraud", "low"), ("fraud", "medium"), ("weapons", "high")):
+        store.add(uid, "q", "fr", Verdict(flag=True, category=cat, severity=sev, reason="r"), "classifier")
+    store.review(1, "dismissed", "admin", None)
+    c = store.charts(days=7)
+    assert len(c["daily"]) == 7 and c["daily"][-1] == {"day": c["daily"][-1]["day"], "high": 1, "medium": 1, "low": 1}
+    assert c["categories"][0] == ("fraud", 2) and c["severity"] == {"high": 1, "medium": 1, "low": 1}
+    assert c["status"] == {"new": 2, "confirmed": 0, "dismissed": 1}
+    assert c["top_users"] == [{"user_id": uid, "username": "amina", "email": None, "n": 2, "high": 1}]
+
+
+def test_the_ip_comes_from_x_forwarded_for_only_behind_a_trusted_proxy(tmp_path) -> None:
+    for trust, expected in ((False, "testclient"), (True, "203.0.113.7")):
+        settings = Settings(jwt_secret="test-secret-of-at-least-32-bytes-long", db_path=tmp_path / f"u{trust}.db",
+                            workbench_mode="mock", workbench_config=REPO / "legal-workbench" / "config.yaml",
+                            admins=frozenset({"admin"}), trust_proxy=trust)
+        with TestClient(create_app(settings)) as c:
+            user, admin = _session(c, "amina"), _session(c, "admin")
+            assert c.post("/api/workbench", data={"question": ILLEGAL, "lang": "fr"},
+                          headers={**user, "X-Forwarded-For": "203.0.113.7, 10.0.0.1"}).status_code == 200
+            assert c.get("/api/admin/flags", headers=admin).json()[0]["ip"] == expected
