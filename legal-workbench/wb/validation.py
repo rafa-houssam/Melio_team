@@ -87,6 +87,8 @@ def validate(result: ExecutorResult, evidence: dict[str, Chunk], task: Task,
     return issues
 
 
+_CORRECTED = re.compile(r"corrig|correct|r[ée]vis|reformul|amend|تصحيح|مصحح|معدل|تعديل", re.IGNORECASE)
+_CORRECTION_SHOWN = re.compile(r"~~.+?~~|\+\+.+?\+\+|correction\s*:|التصحيح\s*:", re.IGNORECASE)
 _LENGTH_OR_FORMAT = re.compile(r"\d+\s*(?:mots?|words?|caract|lignes?|lines?|pages?|paragraph|phrases?|sentences?|كلم|سطر|أسطر|صفح|فقر|جمل)"
                                r"|\b(?:max_words|max_length|format|markdown|json|bullet|tableau|table)\b|عدد الكلمات", re.IGNORECASE)
 
@@ -103,6 +105,8 @@ def uncovered_items(plan: list[str], answer: str) -> list[str]:
     out = []
     for item in plan:
         if _LENGTH_OR_FORMAT.search(item):           # "150 mots maximum": not something shared words can show
+            continue
+        if _CORRECTED.search(item) and _CORRECTION_SHOWN.search(answer):   # "le texte corrigé": shown as marked corrections
             continue
         stems = set(tokenize(item.split(":", 1)[-1]))
         if len(stems) >= 3 and not stems & answer_stems:

@@ -98,6 +98,10 @@ def _inline(text: str, bold_refs: bool) -> str:
         s = _REF.sub(lambda m: f"<strong>{m.group(0)}</strong>", s)
     s = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", s)
     s = re.sub(r"(^|[^*\w])\*(?!\s)(.+?)(?<!\s)\*(?!\w)", r"\1<em>\2</em>", s)
+    s = re.sub(r"~~(.+?)~~", r'<del class="chg">\1</del>', s)          # a correction: removed ...
+    s = re.sub(r"\+\+(.+?)\+\+", r'<ins class="chg">\1</ins>', s)      # ... and added words
+    s = re.sub(r"~~(.+?)(?=\s*(?:»|\[\[|$))", r'<del class="chg">\1</del>', s, count=1)   # a mark left open
+    s = re.sub(r"\+\+(.+?)(?=\s*(?:»|\[\[|$))", r'<ins class="chg">\1</ins>', s, count=1)
     s = re.sub(r"\s*\[\[(\d{1,3})\]\]", r'<sup class="cn">[\1]</sup>', s)
     return s
 

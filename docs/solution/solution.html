@@ -34,6 +34,13 @@ td{border-bottom:.4pt solid #ccc;padding:1.8mm 2mm;vertical-align:top}
 .flow b{display:block;font-size:9.2pt;margin-bottom:.6mm}
 .muted{color:#666;font-size:9pt}
 .ar{font-family:"Naskh";direction:rtl}
+.fig{margin:3mm 0 1.5mm;page-break-inside:avoid}.fig img{width:100%}
+.cap{font-size:8.6pt;color:#666;margin:0 0 4mm;text-align:center}
+.grid{display:flex;flex-wrap:wrap;gap:3mm;margin:2mm 0 4mm}
+.card{width:calc(50% - 1.5mm);box-sizing:border-box;border:.7pt solid #ddd;border-top:2pt solid #E5A800;border-radius:2mm;padding:2.6mm 3.2mm;page-break-inside:avoid;font-size:9.4pt;line-height:1.45}
+.card b{display:block;font-size:10.2pt;margin-bottom:.8mm}
+.card .ex{display:block;margin-top:1.2mm;color:#666;font-size:8.6pt}
+del.c{color:#9B1C1C;background:#FBE4E1}ins.c{color:#14532D;background:#DDF3E4;text-decoration:none;font-weight:600}
 </style></head><body>
 
 <section class="cover">
@@ -70,14 +77,25 @@ td{border-bottom:.4pt solid #ccc;padding:1.8mm 2mm;vertical-align:top}
 </table>
 
 <h2><span class="n">3</span>What's new</h2>
-<h3>Every sentence is proven, and the model is never trusted alone</h3>
-<div class="flow">
-  <div><b>1 · Guardrail</b>blocks injections, foreign law, invalid input</div>
-  <div><b>2 · Executor</b>searches the gazette, reads documents, writes claims</div>
-  <div><b>3 · Validation</b>each claim must cite a retrieved passage</div>
-  <div><b>4 · Judge</b>a second model family checks every claim; can send it back twice</div>
-  <div><b>5 · Answer</b>numbered sources, click opens the gazette page, highlighted</div>
+<h3>Our innovation</h3>
+<p>Most legal chatbots put a language model in front of a search engine and hope. Mizan treats the model as a <b>suspect, not a source</b>: it may only make claims it can tie to a retrieved passage, a second model checks each claim, and the references the user sees are built by code, not written by the model.</p>
+<div class="grid">
+  <div class="card"><b>Proof by construction</b>The model outputs claims with passage IDs; text names, article numbers, gazette issue and page come from the collection's metadata. An invented reference cannot reach the user.</div>
+  <div class="card"><b>Cross-model verification</b>A Judge from another model family (Gemma vs Qwen) checks every claim against its passage and the chapter it sits in, and sends the answer back with precise issues. A timeout never counts as approval.</div>
+  <div class="card"><b>The law as it stands today</b>6,257 links extracted between texts (repeals, amends, completes) give each article its status on 30 Nov 2026; the agent must say when a text was changed, and by what.</div>
+  <div class="card"><b>One agent, any task</b>Five request-agnostic tools answer questions, check a document clause by clause, or draft one, in French or Arabic; new task formats need no new code.</div>
+  <div class="card"><b>Drafting that makes wishes lawful</b>Ask for internal rules with your own rules: Mizan writes the full document, keeps what is lawful, rewrites what is not (e.g. "dismissal after 3 days late" → the mandatory disciplinary procedure) and says why, with the article.</div>
+  <div class="card"><b>Visible corrections</b>When it corrects your contract or note, removed words are <del class="c">struck out</del> and new ones <ins class="c">highlighted</ins>, each with its article, in the chat and in the PDF.<span class="ex">Tested on a co-production contract and a magistrates' internal note.</span></div>
 </div>
+
+<h3>Architecture</h3>
+<div class="fig"><img src="arch.svg" alt="Mizan architecture"></div>
+<p class="cap">Figure 1 · The web app and the competition command share the same verified pipeline. Every model sits behind an OpenAI-compatible gateway, per role.</p>
+<p>The <b>collection</b> is rebuilt from joradp.dz by our scripts: a structure-aware parser reads each issue's table of contents and splits it into one passage per article, keeping the chapter, the text's type, number and date, and the PDF page. <b>Search</b> is hybrid (multilingual embeddings and keywords, fused), and each query is also rewritten in the gazette's own style by a small model, which raised the share of questions whose article is found from 71 % to 77 %. The <b>backend</b> adds what a real service needs: accounts, follow-up questions, moderation, trends, tone and PDF exports.</p>
+
+<h3>Life of an answer</h3>
+<div class="fig"><img src="answer.svg" alt="Answer life-cycle"></div>
+<p class="cap">Figure 2 · Only an approved answer is shown; what cannot be proven becomes an honest refusal.</p>
 <ul>
   <li><b>The model never writes a citation.</b> References (text, number, article, issue, page) are built from the passages' metadata, so an invented article number is impossible.</li>
   <li><b>Legal status on 30 November 2026.</b> 6,257 extracted links (repeals, amends, completes) let the agent say when an article was changed, and by what.</li>
@@ -87,6 +105,7 @@ td{border-bottom:.4pt solid #ccc;padding:1.8mm 2mm;vertical-align:top}
 <h3>Built for real users, not only for a benchmark</h3>
 <ul>
   <li><b>Bilingual by design:</b> French and Arabic interface, answers in the user's language, the Arabic and French editions of the same text linked.</li>
+  <li><b>Waiting made visible:</b> while an answer is prepared, the chat shows each step (analysing, searching the gazette, reading articles, checking sources).</li>
   <li><b>Document check and drafting:</b> upload a PDF or Word contract to get missing or non-compliant clauses with the article; ask for internal rules and get a complete document, with the user's wishes made lawful, downloadable as a PDF with its legal basis in an annex.</li>
   <li><b>Tone adapted to the reader:</b> simple, business, student or lawyer, chosen or taken from the user's profile; only the explanation changes, never the sources.</li>
   <li><b>Trends and AI suggestions:</b> the domains people ask about most, rising topics, and suggested questions written by a small model (personal details removed).</li>

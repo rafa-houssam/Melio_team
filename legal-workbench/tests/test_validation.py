@@ -68,3 +68,10 @@ def test_length_and_format_items_are_not_checked_by_shared_words() -> None:
             "Présenter sous forme de tableau comparatif détaillé"]
     assert uncovered_items(plan, "Le décret 26-107 fixe la certification des aérodromes.") == []
 
+
+
+def test_a_corrected_text_item_is_met_by_marked_corrections() -> None:
+    from wb.validation import uncovered_items
+    plan = ["Relever les points contraires au statut", "Rédiger le texte corrigé de la note"]
+    answer = "Le point 2 est contraire au statut.\n**Correction :** « Le magistrat ~~peut~~ ++ne peut pas++ adhérer. »"
+    assert uncovered_items(plan, answer) == []
