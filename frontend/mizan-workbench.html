@@ -610,6 +610,7 @@ const T = {
 };
 
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+const wait = ms => new Promise(r => setTimeout(r, ms));
 const root = document.documentElement, input = $('#input'), send = $('#send'), attached = $('#attached'), thread = $('#thread');
 let lang = 'fr', files = [], rec = null;
 
