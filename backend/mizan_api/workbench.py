@@ -16,6 +16,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from mizan_api.followup import Condenser, Turn
 from mizan_api.schemas import SourceCitation, WorkbenchAnswer
 from mizan_api.settings import REPO
 
@@ -38,6 +39,7 @@ class Workbench:
         self.mode, self.config_path = mode, config_path
         self.cfg: dict[str, Any] | None = None
         self.deps: Any = None
+        self.condenser: Condenser | None = None       # follow-ups; None in mock mode (asked as they come)
         self.error: str | None = None
 
     @property
@@ -53,15 +55,25 @@ class Workbench:
             self.cfg = load_config(str(self.config_path))
             self.deps = (mock_deps(self.cfg) if self.mode == "mock"
                          else await asyncio.to_thread(real_deps, self.cfg))
+            if self.mode != "mock":
+                from wb.llm import make_llm
+
+                self.condenser = Condenser(make_llm(self.cfg), self.cfg["llm"]["fast_model"])
             log.info("workbench ready (%s)", self.mode)
         except Exception as exc:                        # the API still serves accounts without it
             self.error = f"{type(exc).__name__}: {exc}"
             log.exception("workbench failed to start")
 
-    async def ask(self, question: str, files: list[tuple[str, bytes]], lang: str) -> WorkbenchAnswer:
+    async def ask(self, question: str, files: list[tuple[str, bytes]], lang: str,
+                  history: list[Turn] | None = None) -> WorkbenchAnswer:
+        """One chat message. With `history` (the earlier turns), a follow-up is first made standalone."""
         if not self.ready:
             raise NotReady(self.error or "the workbench is still loading")
         from wb.runner import run_all
+
+        asked = question
+        if history and self.condenser is not None:
+            asked = await self.condenser.standalone(question, history)
 
         with tempfile.TemporaryDirectory(prefix="mizan-") as tmp:
             folder = Path(tmp)
@@ -72,14 +84,16 @@ class Workbench:
                 names.append(stored)
             entry: dict[str, Any] = {"id": "web"}
             if names:
-                entry["instruction"] = question or DEFAULT_CHECK.get(lang, DEFAULT_CHECK["fr"])
+                entry["instruction"] = asked or DEFAULT_CHECK.get(lang, DEFAULT_CHECK["fr"])
                 entry["document"] = names[0] if len(names) == 1 else names
             else:
-                entry["question"] = question
+                entry["question"] = asked
             (folder / "tasks.json").write_text(json.dumps([entry], ensure_ascii=False), encoding="utf-8")
             await run_all(str(folder / "tasks.json"), str(folder / "answers.json"), deps=self.deps, cfg=self.cfg)
             answer = json.loads((folder / "answers.json").read_text(encoding="utf-8"))[0]
-        return with_sources(answer, getattr(self.deps.executor, "store", None))
+        out = with_sources(answer, getattr(self.deps.executor, "store", None))
+        out.asked = asked if asked != question else None
+        return out
 
 
 def pdf_url(passage_id: str) -> str | None:

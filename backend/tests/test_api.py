@@ -123,7 +123,7 @@ def test_a_document_is_checked(client) -> None:
     r = client.post("/api/workbench", data={"question": "Vérifiez cette note.", "lang": "fr"},
                     files=[("files", ("note interne.pdf", pdf, "application/pdf"))], headers=_auth(s))
     assert r.status_code == 200, r.text
-    assert set(r.json()) == {"answer", "refused", "citations", "passages"}
+    assert set(r.json()) == {"answer", "refused", "citations", "passages", "asked"}
 
 
 @pytest.mark.parametrize(("files", "code"), [
@@ -224,3 +224,12 @@ def test_citations_carry_the_page_and_the_passage_text_to_highlight(client) -> N
     out = client.post("/api/workbench", data={"question": QUESTION, "lang": "ar"}, headers=_auth(s)).json()
     first = out["citations"][0]
     assert first["page"] and first["highlight"] and all(isinstance(t, str) and t for t in first["highlight"])
+
+
+def test_the_chat_history_is_accepted_with_a_question(client) -> None:
+    s = _signup(client)
+    history = '[{"question": "Que prévoit le décret 26-107 ?", "answer": "La certification des aérodromes."}]'
+    r = client.post("/api/workbench", data={"question": QUESTION, "lang": "ar", "history": history}, headers=_auth(s))
+    assert r.status_code == 200 and r.json()["asked"] is None              # mock mode: asked as it comes
+    bad = client.post("/api/workbench", data={"question": QUESTION, "lang": "ar", "history": "not json"}, headers=_auth(s))
+    assert bad.status_code == 200                                          # a broken history is ignored

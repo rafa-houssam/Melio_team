@@ -65,3 +65,4 @@ class WorkbenchAnswer(BaseModel):
     refused: bool
     citations: list[SourceCitation]
     passages: list[str]
+    asked: str | None = None             # a follow-up, as rewritten into the standalone question answered

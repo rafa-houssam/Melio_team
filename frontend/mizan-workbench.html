@@ -181,6 +181,7 @@ body.gated .gate{display:block}
 .field .eye:hover{color:var(--ink)}
 .field .eye svg{width:18px;height:18px}
 .field.pw input{padding-inline-end:48px}
+.msg .asked{font-size:12.5px;color:var(--muted);font-style:italic;margin:0 0 8px}
 .gerr{min-height:20px;color:#C0392B;font-size:13px;margin:0 0 8px}
 .primary{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;padding:13px;border-radius:12px;background:var(--accent);color:var(--accent-ink);font-weight:600;font-size:15px;transition:filter .15s,transform .1s}
 .primary:hover:not(:disabled){filter:brightness(1.05)}
@@ -516,9 +517,10 @@ async function api(path, { method = 'GET', json, form } = {}) {
   return body;
 }
 // answers.json shape: { answer, refused, citations:[{text, article, passage_id?, page_url?}], passages:[] }
-async function askWorkbench({ question, files, lang }) {
+async function askWorkbench({ question, files, lang, history }) {
   const form = new FormData();
   form.append('question', question); form.append('lang', lang);
+  form.append('history', JSON.stringify(history || []));          // earlier turns: follow-ups are understood
   files.forEach(f => form.append('files', f, f.name));
   return api('/api/workbench', { method: 'POST', form });
 }
@@ -545,7 +547,7 @@ const T = {
     f_user:'Nom d’utilisateur', f_pass:'Mot de passe', show:'Afficher le mot de passe', hide:'Masquer le mot de passe',
     a_t_in:'Bon retour', a_s_in:'Connectez-vous pour accéder à Mizan.', a_t_up:'Créer votre compte', a_s_up:'Quelques secondes suffisent pour commencer.',
     btn_in:'Se connecter', btn_up:'Créer mon compte', sw_q_in:'Pas encore de compte ?', sw_in:'Créer un compte', sw_q_up:'Déjà inscrit ?', sw_up:'Se connecter',
-    err_user:'Le nom d’utilisateur doit contenir au moins 3 caractères.', err_pass:'Le mot de passe doit contenir au moins 6 caractères.', err_fail:'Connexion impossible. Réessayez.', err_wrong:'Nom d’utilisateur ou mot de passe incorrect.', err_taken:'Ce nom d’utilisateur est déjà pris.', err_net:'Serveur injoignable. Vérifiez votre connexion.', err_srv:'Le serveur n’a pas pu répondre. Réessayez.', role:{pro:'Professionnel du droit', student:'Étudiant', business:'Entreprise', citizen:'Citoyen'},
+    err_user:'Le nom d’utilisateur doit contenir au moins 3 caractères.', err_pass:'Le mot de passe doit contenir au moins 6 caractères.', asked:'Question comprise :', err_fail:'Connexion impossible. Réessayez.', err_wrong:'Nom d’utilisateur ou mot de passe incorrect.', err_taken:'Ce nom d’utilisateur est déjà pris.', err_net:'Serveur injoignable. Vérifiez votre connexion.', err_srv:'Le serveur n’a pas pu répondre. Réessayez.', role:{pro:'Professionnel du droit', student:'Étudiant', business:'Entreprise', citizen:'Citoyen'},
     o_step:'Étape {n} sur {t}', o_next:'Continuer', o_back:'Retour', o_skip:'Passer', o_cancel:'Annuler', o_done:'Terminer',
     o_t1:'Quel est votre profil ?', o_s1:'Cela nous aide à adapter le niveau et le ton des réponses.',
     o_t2:'Que souhaitez-vous faire avec Mizan ?', o_s2:'Vous pouvez choisir plusieurs objectifs.',
@@ -575,7 +577,7 @@ const T = {
     f_user:'اسم المستخدم', f_pass:'كلمة المرور', show:'إظهار كلمة المرور', hide:'إخفاء كلمة المرور',
     a_t_in:'أهلًا بعودتك', a_s_in:'سجّل الدخول للوصول إلى ميزان.', a_t_up:'أنشئ حسابك', a_s_up:'بضع ثوانٍ فقط لتبدأ.',
     btn_in:'تسجيل الدخول', btn_up:'إنشاء الحساب', sw_q_in:'ليس لديك حساب؟', sw_in:'أنشئ حسابًا', sw_q_up:'لديك حساب بالفعل؟', sw_up:'سجّل الدخول',
-    err_user:'يجب أن يتكوّن اسم المستخدم من 3 أحرف على الأقل.', err_pass:'يجب أن تتكوّن كلمة المرور من 6 أحرف على الأقل.', err_fail:'تعذّر تسجيل الدخول. حاول مجددًا.', err_wrong:'اسم المستخدم أو كلمة المرور غير صحيحة.', err_taken:'اسم المستخدم هذا مستعمل بالفعل.', err_net:'تعذّر الاتصال بالخادم. تحقق من اتصالك.', err_srv:'لم يتمكن الخادم من الرد. حاول مجددًا.', role:{pro:'مهني في القانون', student:'طالب', business:'مؤسسة', citizen:'مواطن'},
+    err_user:'يجب أن يتكوّن اسم المستخدم من 3 أحرف على الأقل.', err_pass:'يجب أن تتكوّن كلمة المرور من 6 أحرف على الأقل.', asked:'السؤال كما فُهم:', err_fail:'تعذّر تسجيل الدخول. حاول مجددًا.', err_wrong:'اسم المستخدم أو كلمة المرور غير صحيحة.', err_taken:'اسم المستخدم هذا مستعمل بالفعل.', err_net:'تعذّر الاتصال بالخادم. تحقق من اتصالك.', err_srv:'لم يتمكن الخادم من الرد. حاول مجددًا.', role:{pro:'مهني في القانون', student:'طالب', business:'مؤسسة', citizen:'مواطن'},
     o_step:'الخطوة {n} من {t}', o_next:'متابعة', o_back:'رجوع', o_skip:'تخطي', o_cancel:'إلغاء', o_done:'إنهاء',
     o_t1:'ما هو ملفّك؟', o_s1:'يساعدنا ذلك على ملاءمة مستوى الإجابات وأسلوبها.',
     o_t2:'ماذا تريد أن تفعل مع ميزان؟', o_s2:'يمكنك اختيار أكثر من هدف.',
@@ -766,6 +768,7 @@ mic.onclick = () => {
 };
 
 /* ---------- conversation ---------- */
+let history = [];                                     // this chat's turns {question, answer}, sent with each message
 const ICON_PDF = '<svg class="pdfi" viewBox="0 0 22 26" aria-hidden="true"><path d="M2 3a2 2 0 0 1 2-2h9l7 7v15a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z" fill="#D64545"/><path d="M13 1v5a2 2 0 0 0 2 2h5z" fill="#fff" fill-opacity=".4"/><text x="11" y="21" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-size="7.4" font-weight="800" fill="#fff">PDF</text></svg>';
 const ICON_PAGE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19V5a2 2 0 0 1 2-2h12v16H6a2 2 0 0 0-2 2z"/><path d="M8 7h6M8 11h6"/></svg>';
 function add(cls, html){ const d = document.createElement('div'); d.className = 'msg ' + cls; if (html) d.innerHTML = html; thread.append(d); thread.scrollTop = thread.scrollHeight; return d; }
@@ -773,7 +776,7 @@ function add(cls, html){ const d = document.createElement('div'); d.className = 
 async function submit(){
   const question = input.value.trim();
   if (send.disabled) return;
-  const sent = { question, files: files.map(x => x.file), lang };
+  const sent = { question, files: files.map(x => x.file), lang, history: history.slice(-4) };
   document.body.classList.add('chatting'); $('#main').classList.add('chatting');
   const u = add('user'); u.textContent = question;
   if (sent.files.length){ const w = document.createElement('div'); w.className = 'files'; sent.files.forEach(f => { const c = document.createElement('div'); c.className = 'file'; c.innerHTML = fileIcon(f.name) + '<div class="fmeta"><span class="fname"></span><span class="fsub"></span></div>'; c.querySelector('.fname').textContent = f.name; c.querySelector('.fsub').textContent = fmtSize(f.size); w.append(c); }); u.append(w); }
@@ -783,7 +786,10 @@ async function submit(){
   try{
     const r = await askWorkbench(sent);
     bot.replaceChildren();
+    if (r.asked){ const a = document.createElement('p'); a.className = 'asked'; a.textContent = T[lang].asked + ' ' + r.asked; bot.append(a); }
     const p = document.createElement('p'); p.textContent = r.answer; bot.append(p);
+    const named = sent.files.length ? ' [' + sent.files.map(f => f.name).join(', ') + ']' : '';
+    history.push({ question: question + named, answer: r.answer });
     if (r.citations && r.citations.length){
       const c = document.createElement('div'); c.className = 'cites';
       r.citations.forEach(ci => {
@@ -1137,7 +1143,7 @@ addEventListener('click', e => { if (!menu.contains(e.target)) closeMenu(); });
 addEventListener('keydown', e => { if (e.key === 'Escape') closeMenu(); });
 $('#editProfile').onclick = () => { closeMenu(); editing = true; route('onb'); };
 function signOut(){
-  closeMenu(); token.del(); store.del('mizan-user'); user = null; authMode = 'login';
+  closeMenu(); token.del(); store.del('mizan-user'); user = null; authMode = 'login'; history = [];
   thread.replaceChildren(); document.body.classList.remove('chatting'); $('#main').classList.remove('chatting');
   files = []; renderFiles(); input.value = ''; input.style.height = 'auto'; refresh(); route();
 }
