@@ -17,6 +17,7 @@ executor:
   max_steps: 6                        # LLM reasoning steps per attempt
   max_tool_calls: 10                  # tool calls per attempt
   max_output_tokens: 4096
+  answer_format: plain                # markdown: chat formatting and [[chunk_id]] source marks (set by the backend)
 
 gate:
   max_corrections: 2                  # 1 initial attempt + up to 2 revisions

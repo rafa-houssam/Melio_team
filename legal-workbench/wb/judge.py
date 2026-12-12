@@ -171,6 +171,7 @@ class LLMJudge:
     max_passages_chars: int = 36000       # all passages together
     max_field_chars: int = 6000           # each field of the original request
     max_unit_chars: int = 1500
+    chat_format: bool = False             # the answer is Markdown with [[chunk_id]] source marks (executor.answer_format)
     accepts_units = True
 
     def build_messages(self, task: Task, result: ExecutorResult, evidence: list[Chunk],
@@ -178,6 +179,9 @@ class LLMJudge:
         kinds = {c.kind for c in result.claims}
         checks = "".join(text for kind, text in _CONTENT_CHECKS.items() if kind in kinds)
         system = load_prompt("judge").format(language_name=LANGUAGE_NAMES[task.language], content_checks=checks)
+        if self.chat_format:
+            system += ("\n\nThe answer is formatted in Markdown for a chat window, and `[[chunk_id]]` marks after a sentence "
+                       "show the reader its source. Both are expected: judge the content, not the formatting.")
         cited = set(result.cited_chunk_ids())
         passages, used = [], 0
         for c in evidence:

@@ -66,7 +66,8 @@ def real_deps(cfg: dict[str, Any], llm: ChatClient | None = None) -> GateDeps:
         from wb.rewrite import QueryRewriter, RewritingRAGClient
 
         rag = RewritingRAGClient(rag, QueryRewriter(llm, cfg["llm"]["fast_model"]))
-    judge = LLMJudge(llm, cfg["llm"]["judge_model"], temperature=cfg["llm"].get("temperature_judge", 0.0))
+    judge = LLMJudge(llm, cfg["llm"]["judge_model"], temperature=cfg["llm"].get("temperature_judge", 0.0),
+                     chat_format=cfg["executor"].get("answer_format", "plain") == "markdown")
     return GateDeps(executor=LLMExecutor(store, rag, llm, cfg), judge=judge, cfg=cfg)
 
 

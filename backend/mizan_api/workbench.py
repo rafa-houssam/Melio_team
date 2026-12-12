@@ -29,6 +29,9 @@ DOCUMENT_TYPES = (".pdf", ".docx")
 DEFAULT_CHECK = {"fr": "Vérifiez ce document au regard de la législation algérienne.",
                  "ar": "تحقق من مطابقة هذه الوثيقة للتشريع الجزائري."}
 _PASSAGE = re.compile(r"^(JO-(FR|AR)-(\d{4})-(\d{3})-T\d+)(?:-(.+?))?(?:-P\d+)?$")
+_MARK = re.compile(r"\[\[(JO-[A-Z]{2}-[^\]\s]+)\]\]")            # [[chunk_id]] in a chat answer
+_SPACE_BEFORE = re.compile(r"[ \t]+(?=[.,](?:\s|$))")                    # left by a mark before "." or ","
+_REPEAT = re.compile(r"(\[\[(\d+)\]\])(?:\s*\[\[\2\]\])+")                  # the same source twice in a row
 
 
 class NotReady(Exception):
@@ -55,6 +58,7 @@ class Workbench:
             from wb.runner import mock_deps, real_deps
 
             self.cfg = load_config(str(self.config_path))
+            self.cfg["executor"]["answer_format"] = "markdown"     # the chat: formatted answers with source marks
             self.deps = (mock_deps(self.cfg) if self.mode == "mock"
                          else await asyncio.to_thread(real_deps, self.cfg))
             if self.mode != "mock":
@@ -134,6 +138,7 @@ def with_sources(answer: dict[str, Any], store: Any = None) -> WorkbenchAnswer:
             units.setdefault((m.group(1), m.group(5) or ""), []).append(pid)
     groups = list(units.values())
     linked = len(groups) == len(answer["citations"])
+    number = {key: i + 1 for i, key in enumerate(units)} if linked else {}
     citations = []
     for i, c in enumerate(answer["citations"]):
         ids = groups[i] if linked else []
@@ -142,5 +147,15 @@ def with_sources(answer: dict[str, Any], store: Any = None) -> WorkbenchAnswer:
             **c, passage_id=ids[0] if ids else None, page_url=pdf_url(ids[0]) if ids else None,
             page=chunks[0].pages[0] if chunks and chunks[0].pages else None,
             highlight=[ch.text for ch in chunks]))
-    return WorkbenchAnswer(answer=answer["answer"], refused=answer["refused"], citations=citations,
-                           passages=answer["passages"])
+    return WorkbenchAnswer(answer=link_marks(answer["answer"], number), refused=answer["refused"],
+                           citations=citations, passages=answer["passages"])
+
+
+def link_marks(text: str, number: dict[tuple[str, str], int]) -> str:
+    """The Executor's [[chunk_id]] marks become [[n]], n the 1-based citation of that passage, which the page
+    shows as a link to the source; a mark for a passage not among the citations is removed."""
+    def one(m: re.Match[str]) -> str:
+        p = _PASSAGE.match(m.group(1))
+        n = number.get((p.group(1), p.group(5) or "")) if p else None
+        return f"[[{n}]]" if n else ""
+    return _SPACE_BEFORE.sub("", _REPEAT.sub(r"\1", _MARK.sub(one, text)))

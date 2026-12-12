@@ -74,6 +74,16 @@ main{flex:1;display:flex;flex-direction:column;min-height:0;align-items:center}
 [dir="rtl"] .msg.user{border-radius:18px 18px 18px 4px}
 .msg.bot{align-self:flex-start}
 .msg.bot p{margin:0 0 10px}
+.msg.bot .md h4{margin:16px 0 6px;font-size:16px;font-weight:600;line-height:1.4}
+.msg.bot .md h4:first-child{margin-top:0}
+.msg.bot .md ul,.msg.bot .md ol{margin:0 0 10px;padding-inline-start:22px}
+.msg.bot .md li{margin:4px 0}
+.msg.bot .md strong{font-weight:600}
+.msg.bot .md code{font-size:.92em;background:var(--chip);padding:1px 5px;border-radius:5px}
+.ref{display:inline-flex;align-items:center;gap:4px;vertical-align:1px;padding:0 7px;margin:0 2px;border-radius:7px;border:1px solid var(--line);background:var(--card);font-size:12px;line-height:20px;color:var(--muted);white-space:nowrap;transition:border-color .15s,color .15s}
+.ref:hover,.ref:focus-visible{border-color:var(--accent);color:var(--ink)}
+.ref svg.pdfi{width:10px;height:12px;flex:none}
+.cites-h{font-size:12px;color:var(--muted);margin:6px 0 6px;text-transform:uppercase;letter-spacing:.04em}
 .msg .files{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .cites{display:flex;flex-wrap:wrap;gap:8px;margin-top:4px}
 .cite{display:inline-flex;align-items:center;gap:7px;padding:6px 11px;border-radius:10px;border:1px solid var(--line);background:var(--card);font-size:13px}
@@ -559,7 +569,7 @@ const T = {
     f_user:'Nom d’utilisateur', f_pass:'Mot de passe', show:'Afficher le mot de passe', hide:'Masquer le mot de passe',
     a_t_in:'Bon retour', a_s_in:'Connectez-vous pour accéder à Mizan.', a_t_up:'Créer votre compte', a_s_up:'Quelques secondes suffisent pour commencer.',
     btn_in:'Se connecter', btn_up:'Créer mon compte', sw_q_in:'Pas encore de compte ?', sw_in:'Créer un compte', sw_q_up:'Déjà inscrit ?', sw_up:'Se connecter',
-    err_user:'Le nom d’utilisateur doit contenir au moins 3 caractères.', err_pass:'Le mot de passe doit contenir au moins 6 caractères.', asked:'Question comprise :', google:'Continuer avec Google', or:'ou', err_google:'Connexion Google impossible. Réessayez.', o_tn:'Comment souhaitez-vous qu’on vous appelle ?', o_sn:'Votre prénom ou un surnom : c’est ainsi que Mizan vous saluera.', f_name:'Prénom ou surnom', err_fail:'Connexion impossible. Réessayez.', err_wrong:'Nom d’utilisateur ou mot de passe incorrect.', err_taken:'Ce nom d’utilisateur est déjà pris.', err_net:'Serveur injoignable. Vérifiez votre connexion.', err_srv:'Le serveur n’a pas pu répondre. Réessayez.', role:{pro:'Professionnel du droit', student:'Étudiant', business:'Entreprise', citizen:'Citoyen'},
+    err_user:'Le nom d’utilisateur doit contenir au moins 3 caractères.', err_pass:'Le mot de passe doit contenir au moins 6 caractères.', sources:'Sources', asked:'Question comprise :', google:'Continuer avec Google', or:'ou', err_google:'Connexion Google impossible. Réessayez.', o_tn:'Comment souhaitez-vous qu’on vous appelle ?', o_sn:'Votre prénom ou un surnom : c’est ainsi que Mizan vous saluera.', f_name:'Prénom ou surnom', err_fail:'Connexion impossible. Réessayez.', err_wrong:'Nom d’utilisateur ou mot de passe incorrect.', err_taken:'Ce nom d’utilisateur est déjà pris.', err_net:'Serveur injoignable. Vérifiez votre connexion.', err_srv:'Le serveur n’a pas pu répondre. Réessayez.', role:{pro:'Professionnel du droit', student:'Étudiant', business:'Entreprise', citizen:'Citoyen'},
     o_step:'Étape {n} sur {t}', o_next:'Continuer', o_back:'Retour', o_skip:'Passer', o_cancel:'Annuler', o_done:'Terminer',
     o_t1:'Quel est votre profil ?', o_s1:'Cela nous aide à adapter le niveau et le ton des réponses.',
     o_t2:'Que souhaitez-vous faire avec Mizan ?', o_s2:'Vous pouvez choisir plusieurs objectifs.',
@@ -589,7 +599,7 @@ const T = {
     f_user:'اسم المستخدم', f_pass:'كلمة المرور', show:'إظهار كلمة المرور', hide:'إخفاء كلمة المرور',
     a_t_in:'أهلًا بعودتك', a_s_in:'سجّل الدخول للوصول إلى ميزان.', a_t_up:'أنشئ حسابك', a_s_up:'بضع ثوانٍ فقط لتبدأ.',
     btn_in:'تسجيل الدخول', btn_up:'إنشاء الحساب', sw_q_in:'ليس لديك حساب؟', sw_in:'أنشئ حسابًا', sw_q_up:'لديك حساب بالفعل؟', sw_up:'سجّل الدخول',
-    err_user:'يجب أن يتكوّن اسم المستخدم من 3 أحرف على الأقل.', err_pass:'يجب أن تتكوّن كلمة المرور من 6 أحرف على الأقل.', asked:'السؤال كما فُهم:', google:'المتابعة عبر Google', or:'أو', err_google:'تعذّر تسجيل الدخول عبر Google. حاول مجددًا.', o_tn:'بماذا تحب أن نناديك؟', o_sn:'اسمك أو لقبك: هكذا سيرحّب بك ميزان.', f_name:'الاسم أو اللقب', err_fail:'تعذّر تسجيل الدخول. حاول مجددًا.', err_wrong:'اسم المستخدم أو كلمة المرور غير صحيحة.', err_taken:'اسم المستخدم هذا مستعمل بالفعل.', err_net:'تعذّر الاتصال بالخادم. تحقق من اتصالك.', err_srv:'لم يتمكن الخادم من الرد. حاول مجددًا.', role:{pro:'مهني في القانون', student:'طالب', business:'مؤسسة', citizen:'مواطن'},
+    err_user:'يجب أن يتكوّن اسم المستخدم من 3 أحرف على الأقل.', err_pass:'يجب أن تتكوّن كلمة المرور من 6 أحرف على الأقل.', sources:'المصادر', asked:'السؤال كما فُهم:', google:'المتابعة عبر Google', or:'أو', err_google:'تعذّر تسجيل الدخول عبر Google. حاول مجددًا.', o_tn:'بماذا تحب أن نناديك؟', o_sn:'اسمك أو لقبك: هكذا سيرحّب بك ميزان.', f_name:'الاسم أو اللقب', err_fail:'تعذّر تسجيل الدخول. حاول مجددًا.', err_wrong:'اسم المستخدم أو كلمة المرور غير صحيحة.', err_taken:'اسم المستخدم هذا مستعمل بالفعل.', err_net:'تعذّر الاتصال بالخادم. تحقق من اتصالك.', err_srv:'لم يتمكن الخادم من الرد. حاول مجددًا.', role:{pro:'مهني في القانون', student:'طالب', business:'مؤسسة', citizen:'مواطن'},
     o_step:'الخطوة {n} من {t}', o_next:'متابعة', o_back:'رجوع', o_skip:'تخطي', o_cancel:'إلغاء', o_done:'إنهاء',
     o_t1:'ما هو ملفّك؟', o_s1:'يساعدنا ذلك على ملاءمة مستوى الإجابات وأسلوبها.',
     o_t2:'ماذا تريد أن تفعل مع ميزان؟', o_s2:'يمكنك اختيار أكثر من هدف.',
@@ -784,7 +794,38 @@ mic.onclick = () => {
 let turns = [];                                       // this chat's turns {question, answer}, sent with each message
 const ICON_PDF = '<svg class="pdfi" viewBox="0 0 22 26" aria-hidden="true"><path d="M2 3a2 2 0 0 1 2-2h9l7 7v15a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z" fill="#D64545"/><path d="M13 1v5a2 2 0 0 0 2 2h5z" fill="#fff" fill-opacity=".4"/><text x="11" y="21" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-size="7.4" font-weight="800" fill="#fff">PDF</text></svg>';
 const ICON_PAGE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19V5a2 2 0 0 1 2-2h12v16H6a2 2 0 0 0-2 2z"/><path d="M8 7h6M8 11h6"/></svg>';
-function add(cls, html){ const d = document.createElement('div'); d.className = 'msg ' + cls; if (html) d.innerHTML = html; thread.append(d); thread.scrollTop = thread.scrollHeight; return d; }
+function add(cls, html){ const d = document.createElement('div'); d.className = 'msg ' + cls; d.dir = 'auto'; if (html) d.innerHTML = html; thread.append(d); thread.scrollTop = thread.scrollHeight; return d; }
+
+/* Answers come as light Markdown (headings, lists, **bold**) with [[n]] marks: n is the answer's n-th citation.
+   The text is escaped first, so only the tags made here can appear. */
+const escHtml = s => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+function mdInline(s){
+  return s.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+          .replace(/(^|[^*\w])\*(?!\s)(.+?)(?<!\s)\*(?!\w)/g, '$1<em>$2</em>')
+          .replace(/`([^`]+)`/g, '<code>$1</code>')
+          .replace(/\[\[(\d{1,3})\]\]/g, '<button type="button" class="ref" data-cite="$1"></button>');
+}
+function renderMarkdown(text){
+  let html = '', list = null, para = [];
+  const flush = () => { if (para.length){ html += '<p>' + para.map(mdInline).join('<br>') + '</p>'; para = []; } };
+  const close = () => { if (list){ html += '</' + list + '>'; list = null; } };
+  const open = kind => { flush(); if (list !== kind){ close(); html += '<' + kind + '>'; list = kind; } };
+  for (const raw of String(text || '').replace(/\r/g, '').split('\n')){
+    const l = escHtml(raw.trimEnd()); let m;
+    if (!l.trim()){ flush(); close(); }
+    else if ((m = l.match(/^\s*#{1,6}\s+(.*)$/))){ flush(); close(); html += '<h4>' + mdInline(m[1]) + '</h4>'; }
+    else if ((m = l.match(/^\s*[-*•]\s+(.*)$/))){ open('ul'); html += '<li>' + mdInline(m[1]) + '</li>'; }
+    else if ((m = l.match(/^\s*\d+[.)]\s+(.*)$/))){ open('ol'); html += '<li>' + mdInline(m[1]) + '</li>'; }
+    else { close(); para.push(l); }
+  }
+  flush(); close();
+  return html;
+}
+function citeButton(b, ci, all){
+  b.innerHTML = (/\.pdf(\b|$)/i.test(ci.page_url || '') ? ICON_PDF : '') + '<span></span>';
+  b.querySelector('span').textContent = ci.article || ci.text; b.title = ci.text + ' · ' + ci.article;
+  b.onclick = () => openSource(ci, all);
+}
 
 async function submit(){
   const question = input.value.trim();
@@ -800,10 +841,12 @@ async function submit(){
     const r = await askWorkbench(sent);
     bot.replaceChildren();
     if (r.asked){ const a = document.createElement('p'); a.className = 'asked'; a.textContent = T[lang].asked + ' ' + r.asked; bot.append(a); }
-    const p = document.createElement('p'); p.textContent = r.answer; bot.append(p);
+    const body = document.createElement('div'); body.className = 'md'; body.innerHTML = renderMarkdown(r.answer); bot.append(body);
+    body.querySelectorAll('.ref').forEach(b => { const ci = (r.citations || [])[+b.dataset.cite - 1]; if (ci) citeButton(b, ci, r.citations); else { const t = b.previousSibling; if (t && t.nodeType === 3) t.textContent = t.textContent.replace(/\s+$/, ''); b.remove(); } });
     const named = sent.files.length ? ' [' + sent.files.map(f => f.name).join(', ') + ']' : '';
-    turns.push({ question: question + named, answer: r.answer });
+    turns.push({ question: question + named, answer: r.answer.replace(/\s*\[\[\d+\]\]/g, '') });
     if (r.citations && r.citations.length){
+      const h = document.createElement('div'); h.className = 'cites-h'; h.textContent = T[lang].sources; bot.append(h);
       const c = document.createElement('div'); c.className = 'cites';
       r.citations.forEach(ci => {
         const b = document.createElement('button'); b.className = 'cite'; b.innerHTML = (/\.pdf(\b|$)/i.test(ci.page_url || '') ? ICON_PDF : ICON_PAGE) + '<span></span>';

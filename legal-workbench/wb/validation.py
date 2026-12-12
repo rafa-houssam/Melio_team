@@ -18,6 +18,7 @@ _ARABIC = re.compile(r"[؀-ۿ]")
 _LATIN = re.compile(r"[A-Za-zÀ-ÿ]")
 _MIN_LETTERS_FOR_LANGUAGE = 25
 UNIT_REF = re.compile(r"\b[A-Za-z_][A-Za-z0-9_]*:u\d+\b")
+SOURCE_MARK = re.compile(r"\[\[(JO-[A-Z]{2}-[^\]\s]+)\]\]")       # chat answers: [[chunk_id]] after a sentence
 PROPOSAL_LABEL = {"ar": "اقتراح:", "fr": "Proposition :", "en": "Proposal:"}   # same labels as wb.executor
 
 
@@ -73,7 +74,7 @@ def validate(result: ExecutorResult, evidence: dict[str, Chunk], task: Task,
         add("validation", "answer", text_problem,
             "Remove it: the answer may contain only legal content and official sources.")
     cited = [evidence[cid] for claim in result.claims for cid in claim.chunk_ids if cid in evidence]
-    problem = language_problem(result.answer_text, task.language, quoted=citation_strings(cited))
+    problem = language_problem(SOURCE_MARK.sub(" ", result.answer_text), task.language, quoted=citation_strings(cited))
     if problem:
         add("wrong_language", "answer", problem, f"Write the whole answer in the request language ({task.language}).")
     return issues

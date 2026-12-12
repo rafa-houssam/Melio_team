@@ -291,10 +291,13 @@ class LLMSession:
     # ------------------------------------------------------------------ prompts
 
     def _system_prompt(self) -> str:
-        return load_prompt("executor").format(
+        prompt = load_prompt("executor").format(
             language_name=LANGUAGE_NAMES[self.task.language], canary=CANARY,
             proposal_label=PROPOSAL_LABEL[self.task.language], max_steps=self.max_steps,
             max_tool_calls=self.registry.max_calls)
+        if self.cfg["executor"].get("answer_format", "plain") == "markdown":     # the chat; competition: plain
+            prompt += load_prompt("executor_markdown")
+        return prompt
 
     def _request_message(self, segmented: list[dict[str, Any]] | None = None) -> str:
         attachments = [{"field": a.field, "type": a.media_type, "bytes": a.size_bytes} for a in self.task.attachments]

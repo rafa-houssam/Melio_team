@@ -234,3 +234,22 @@ def test_the_chat_history_is_accepted_with_a_question(client) -> None:
     assert r.status_code == 200 and r.json()["asked"] is None              # mock mode: asked as it comes
     bad = client.post("/api/workbench", data={"question": QUESTION, "lang": "ar", "history": "not json"}, headers=_auth(s))
     assert bad.status_code == 200                                          # a broken history is ignored
+
+
+# ---------------------------------------------------------------------- chat answers: source marks
+
+
+def test_source_marks_become_citation_numbers() -> None:
+    answer = {"answer": "La durée est de **5 ans** [[JO-FR-2026-018-T05-A10]] [[JO-FR-2026-018-T05-A10-P2]].\n"
+                        "- Recours : 15 jours [[JO-FR-2026-018-T05-A12]] [[JO-FR-2099-001-T01-A1]]",
+              "refused": False, "passages": ["JO-FR-2026-018-T05-A10", "JO-FR-2026-018-T05-A10-P2", "JO-FR-2026-018-T05-A12"],
+              "citations": [{"text": "Décret exécutif n° 26-107", "article": "Article 10"},
+                            {"text": "Décret exécutif n° 26-107", "article": "Article 12"}]}
+    out = with_sources(answer).answer
+    assert out == "La durée est de **5 ans** [[1]].\n- Recours : 15 jours [[2]] "       # repeat merged, unknown dropped
+
+
+def test_marks_are_dropped_when_citations_do_not_line_up() -> None:
+    answer = {"answer": "Texte [[JO-FR-2026-018-T05-A10]].", "refused": False, "passages": ["JO-FR-2026-018-T05-A10"],
+              "citations": []}
+    assert with_sources(answer).answer == "Texte."
