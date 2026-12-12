@@ -26,6 +26,7 @@ says `ready`). `MIZAN_WORKBENCH=mock` starts at once with canned answers from th
 | PUT | `/api/profile` | Bearer | `{background, intents[], domains[]}` → `user` |
 | POST | `/api/workbench` | Bearer | multipart `question`, `lang` (fr/ar), `files` (PDF/DOCX, ≤ 5, ≤ 20 MB) → `{answer, refused, citations[], passages[]}` |
 | GET | `/api/health` | – | → `{ok, workbench}` |
+| GET | `/api/pdf?url=` | – | a Journal Officiel issue (joradp.dz URL) → the PDF, same-origin |
 
 `user` is `{username, role, profile, created_at}`. The role is the onboarding *background*
 (`pro | student | business | citizen`); `profile` is `null` until the onboarding is completed or skipped,
@@ -40,6 +41,10 @@ issue on joradp.dz, for the page's source viewer.
 - Users are in SQLite (`data/mizan.db`, not committed). Passwords are bcrypt hashes; usernames are unique
   whatever their case.
 - Without `MIZAN_JWT_SECRET` a random secret is used and every session ends when the server restarts.
+- The source viewer reads the PDFs through `/api/pdf`, because joradp.dz blocks cross-origin reads. They
+  come from the local copy of the issues (`MIZAN_PDF_DIR`, default `../../Melio_team-pdfs/data`, a worktree
+  of the commit that still held them), else are downloaded once from joradp.dz into `data/pdf-cache/`.
+  Citations carry `page` and `highlight` (the passage text), which the viewer finds and highlights.
 - One request runs one task through the competition pipeline (guardrails, Executor, Judge): 20 s to 2 min.
 
 ## Tests

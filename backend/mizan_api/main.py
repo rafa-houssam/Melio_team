@@ -17,6 +17,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.staticfiles import StaticFiles
 
 from mizan_api.db import User, UsernameTaken, UserStore
+from mizan_api.pdfs import NotAnIssue, PdfLibrary, Unavailable
 from mizan_api.schemas import Credentials, Profile, Session, UserOut, WorkbenchAnswer
 from mizan_api.security import check_password, hash_password, make_token, read_token
 from mizan_api.settings import Settings
@@ -42,6 +43,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings.from_env()
     users = UserStore(settings.db_path)
     workbench = Workbench(settings.workbench_mode, settings.workbench_config)
+    pdfs = PdfLibrary(settings.pdf_dir, settings.pdf_cache)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -49,7 +51,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         yield
 
     app = FastAPI(title="Mizan API", version="0.1.0", lifespan=lifespan)
-    app.state.settings, app.state.users, app.state.workbench = settings, users, workbench
+    app.state.settings, app.state.users, app.state.workbench, app.state.pdfs = settings, users, workbench, pdfs
 
     def session(user: User) -> Session:
         return Session(access_token=make_token(user.id, settings.jwt_secret, settings.token_hours), user=UserOut.of(user))
@@ -104,6 +106,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return await workbench.ask(question.strip(), documents, lang if lang in ("fr", "ar") else "fr")
         except NotReady as exc:
             raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(exc)) from None
+
+    @app.get("/api/pdf")
+    async def pdf(url: str) -> FileResponse:
+        """A Journal Officiel issue, same-origin, for the source viewer (joradp.dz blocks cross-origin reads).
+        Public, like the gazette itself: PDF.js fetches it without the session."""
+        try:
+            path = await pdfs.get(url)
+        except NotAnIssue:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "not a Journal Officiel issue URL") from None
+        except Unavailable as exc:
+            raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from None
+        return FileResponse(path, media_type="application/pdf", filename=path.name, content_disposition_type="inline",
+                            headers={"Cache-Control": "public, max-age=604800"})
 
     # ------------------------------------------------------------------ frontend
 

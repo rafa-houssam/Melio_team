@@ -79,7 +79,7 @@ class Workbench:
             (folder / "tasks.json").write_text(json.dumps([entry], ensure_ascii=False), encoding="utf-8")
             await run_all(str(folder / "tasks.json"), str(folder / "answers.json"), deps=self.deps, cfg=self.cfg)
             answer = json.loads((folder / "answers.json").read_text(encoding="utf-8"))[0]
-        return with_sources(answer)
+        return with_sources(answer, getattr(self.deps.executor, "store", None))
 
 
 def pdf_url(passage_id: str) -> str | None:
@@ -92,19 +92,26 @@ def pdf_url(passage_id: str) -> str | None:
     return f"https://www.joradp.dz/FTP/{folder}/{year}/{letter}{year}{number}.pdf"
 
 
-def with_sources(answer: dict[str, Any]) -> WorkbenchAnswer:
-    """Pairs each citation with its first passage. Citations are built from the passages in order, one per
-    text and article (wb.citations), so the units of the passages, in order, line up with them; when they
-    do not (tables, annexes), citations are returned without links."""
-    units: dict[tuple[str, str], str] = {}
+def with_sources(answer: dict[str, Any], store: Any = None) -> WorkbenchAnswer:
+    """Pairs each citation with its passages, for the source viewer: the PDF of the issue, the page where the
+    passage starts, and the passage text to highlight (from the chunk store, when there is one).
+
+    Citations are built from the passages in order, one per text and article (wb.citations), so the units
+    of the passages, in order, line up with them; when they do not, citations are returned without links."""
+    units: dict[tuple[str, str], list[str]] = {}
     for pid in answer["passages"]:
         m = _PASSAGE.match(pid)
         if m:
-            units.setdefault((m.group(1), m.group(5) or ""), pid)
-    first = list(units.values())
-    linked = len(first) == len(answer["citations"])
-    citations = [SourceCitation(**c, passage_id=first[i] if linked else None,
-                                page_url=pdf_url(first[i]) if linked else None)
-                 for i, c in enumerate(answer["citations"])]
+            units.setdefault((m.group(1), m.group(5) or ""), []).append(pid)
+    groups = list(units.values())
+    linked = len(groups) == len(answer["citations"])
+    citations = []
+    for i, c in enumerate(answer["citations"]):
+        ids = groups[i] if linked else []
+        chunks = [ch for ch in (store.get(pid) for pid in ids) if ch is not None] if store is not None else []
+        citations.append(SourceCitation(
+            **c, passage_id=ids[0] if ids else None, page_url=pdf_url(ids[0]) if ids else None,
+            page=chunks[0].pages[0] if chunks and chunks[0].pages else None,
+            highlight=[ch.text for ch in chunks]))
     return WorkbenchAnswer(answer=answer["answer"], refused=answer["refused"], citations=citations,
                            passages=answer["passages"])

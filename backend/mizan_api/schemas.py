@@ -54,6 +54,8 @@ class SourceCitation(BaseModel):
     article: str
     passage_id: str | None = None
     page_url: str | None = None          # the Journal Officiel issue, for the source viewer
+    page: int | None = None              # its PDF page where the cited passage starts
+    highlight: list[str] = []            # the passage text(s), which the viewer finds and highlights
 
 
 class WorkbenchAnswer(BaseModel):

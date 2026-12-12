@@ -164,3 +164,63 @@ def test_the_page_has_no_google_sign_in_and_calls_the_api(client) -> None:
     page = client.get("/").text
     assert "googleBtn" not in page and "signInWithGoogle" not in page
     assert all(path in page for path in ("'/api/auth/'", "'/api/profile'", "'/api/workbench'", "'/api/me'"))
+
+
+# ---------------------------------------------------------------------- PDFs for the source viewer
+
+
+def test_a_local_issue_is_served_same_origin(client, tmp_path) -> None:
+    library = tmp_path / "pdfs" / "fr"
+    library.mkdir(parents=True)
+    (library / "F2026018.pdf").write_bytes(b"%PDF-1.7 test")
+    client.app.state.pdfs.local_dir = tmp_path / "pdfs"
+    r = client.get("/api/pdf", params={"url": "https://www.joradp.dz/FTP/jo-francais/2026/F2026018.pdf"})
+    assert r.status_code == 200 and r.content == b"%PDF-1.7 test"
+    assert r.headers["content-type"] == "application/pdf" and r.headers["content-disposition"].startswith("inline")
+
+
+@pytest.mark.parametrize("url", [
+    "https://evil.example/FTP/jo-francais/2026/F2026018.pdf",          # another host
+    "https://www.joradp.dz/FTP/jo-francais/2026/../../etc/passwd",      # not an issue
+    "https://www.joradp.dz/FTP/jo-arabe/2026/F2026018.pdf",             # French file in the Arabic folder
+    "https://www.joradp.dz/FTP/jo-francais/2025/F2026018.pdf",          # year mismatch
+    "file:///C:/Windows/win.ini",
+])
+def test_only_journal_officiel_issues_are_served(client, url) -> None:
+    assert client.get("/api/pdf", params={"url": url}).status_code == 400
+
+
+def test_an_issue_missing_locally_is_downloaded_once_and_cached(client, tmp_path, monkeypatch) -> None:
+    from mizan_api import pdfs
+
+    calls = []
+
+    class FakeClient:
+        def __init__(self, **_):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_):
+            return False
+
+        async def get(self, url):
+            calls.append(url)
+            return type("R", (), {"status_code": 200, "content": b"%PDF-1.4 downloaded"})()
+
+    monkeypatch.setattr(pdfs.httpx, "AsyncClient", FakeClient)
+    lib = client.app.state.pdfs
+    lib.local_dir, lib.cache_dir = tmp_path / "none", tmp_path / "cache"
+    url = "https://www.joradp.dz/FTP/jo-arabe/2019/A2019050.pdf"
+    for _ in range(2):
+        r = client.get("/api/pdf", params={"url": url})
+        assert r.status_code == 200 and r.content == b"%PDF-1.4 downloaded"
+    assert calls == [url] and (tmp_path / "cache" / "A2019050.pdf").is_file()
+
+
+def test_citations_carry_the_page_and_the_passage_text_to_highlight(client) -> None:
+    s = _signup(client)
+    out = client.post("/api/workbench", data={"question": QUESTION, "lang": "ar"}, headers=_auth(s)).json()
+    first = out["citations"][0]
+    assert first["page"] and first["highlight"] and all(isinstance(t, str) and t for t in first["highlight"])

@@ -296,7 +296,7 @@ body.onb-view .gate{display:flex;flex-direction:column;padding:84px 28px 40px}
 .tbtn svg{width:17px;height:17px}
 .dnote{font-size:13px;padding:9px 12px;border-radius:10px;background:var(--chip);border:1px solid var(--line);color:var(--ink);line-height:1.5}
 .dnote[hidden]{display:none}
-.pdfscroll{flex:1;min-height:0;overflow:auto;position:relative;background:var(--bg-soft);border:1px solid var(--line);border-radius:12px;padding:12px}
+.pdfscroll{flex:1;min-height:0;overflow:auto;overflow-anchor:none;position:relative;background:var(--bg-soft);border:1px solid var(--line);border-radius:12px;padding:12px}
 .pdfpages{display:flex;flex-direction:column;align-items:center;gap:12px}
 .pg{position:relative;background:#fff;box-shadow:0 2px 14px rgba(0,0,0,.18);flex:none;direction:ltr}
 .pg canvas{display:block}
@@ -553,7 +553,7 @@ const T = {
     bg:[['pro','Professionnel du droit','Avocat, juriste, notaire, magistrat…'],['student','Étudiant ou chercheur','Droit et sciences juridiques'],['business','Entreprise ou entrepreneur','Gérant, RH, comptable…'],['citizen','Particulier','Je veux simplement comprendre']],
     intents:[['rights','Comprendre mes droits et obligations'],['check','Vérifier un contrat ou un document'],['draft','Préparer ou rédiger un acte'],['research','Faire une recherche juridique'],['learn','Apprendre et réviser']],
     domains:[['work','Droit du travail'],['business','Droit des affaires'],['family','Famille et statut personnel'],['property','Immobilier et foncier'],['admin','Administratif et fiscal'],['criminal','Pénal'],['other','Autre']],
-    s_jo:'Journal officiel', s_pg:'Page', pdf_loading:'Chargement du PDF officiel…', pdf_noloc:'Passage non repéré automatiquement : la page {n} est affichée.', pdf_cors:'Affichage simplifié : le serveur du PDF bloque la lecture directe, le surlignage est donc indisponible. Renseignez PDF_PROXY dans le script pour l’activer.', pdf_err:'Impossible de charger ce PDF.', s_sum:'Passage (résumé)', s_copy:'Copier la citation', s_copied:'Copié ✓',
+    s_jo:'Journal officiel', s_pg:'Page', pdf_loading:'Chargement du PDF officiel…', pdf_noloc:'Passage non repéré automatiquement : la page {n} est affichée.', pdf_cors:'Affichage simplifié : la visionneuse n’a pas pu se charger (connexion internet ?), le surlignage est donc indisponible.', pdf_err:'Impossible de charger ce PDF : le serveur ne l’a pas trouvé, ni sur joradp.dz.', s_sum:'Passage (résumé)', s_copy:'Copier la citation', s_copied:'Copié ✓',
     kb:'Ko', mb:'Mo', err_type:'Format non pris en charge : PDF ou Word uniquement.', err_size:'Fichier trop volumineux (20 Mo maximum).', uploading:'Envoi…',
     chips:['Quels sont mes droits en cas de licenciement ?','Comment créer une SARL en Algérie ?','Quelles sont les clauses obligatoires d’un contrat de bail ?','Quel est le délai pour faire appel d’un jugement ?'],
     listen:'Je vous écoute…', help:'Guide d’utilisation', next:'Suivant', skip:'Passer', done:'Compris',
@@ -583,7 +583,7 @@ const T = {
     bg:[['pro','مهني في القانون','محامٍ، مستشار قانوني، موثّق، قاضٍ…'],['student','طالب أو باحث','القانون والعلوم القانونية'],['business','مؤسسة أو صاحب مشروع','مسيّر، موارد بشرية، محاسب…'],['citizen','فرد','أريد فقط أن أفهم']],
     intents:[['rights','فهم حقوقي والتزاماتي'],['check','التحقق من عقد أو وثيقة'],['draft','تحضير أو صياغة عقد'],['research','إجراء بحث قانوني'],['learn','التعلّم والمراجعة']],
     domains:[['work','قانون العمل'],['business','قانون الأعمال'],['family','الأسرة والأحوال الشخصية'],['property','العقار'],['admin','الإداري والجبائي'],['criminal','الجزائي'],['other','أخرى']],
-    s_jo:'الجريدة الرسمية', s_pg:'الصفحة', pdf_loading:'جارٍ تحميل ملف PDF الرسمي…', pdf_noloc:'تعذّر تحديد المقطع تلقائيًا: يتم عرض الصفحة {n}.', pdf_cors:'عرض مبسّط: خادم الملف يمنع القراءة المباشرة، لذلك لا يتوفر التظليل. حدّد PDF_PROXY في السكربت لتفعيله.', pdf_err:'تعذّر تحميل ملف PDF هذا.', s_sum:'المقطع (ملخّص)', s_copy:'نسخ الاستشهاد', s_copied:'تم النسخ ✓',
+    s_jo:'الجريدة الرسمية', s_pg:'الصفحة', pdf_loading:'جارٍ تحميل ملف PDF الرسمي…', pdf_noloc:'تعذّر تحديد المقطع تلقائيًا: يتم عرض الصفحة {n}.', pdf_cors:'عرض مبسّط: تعذّر تحميل أداة العرض (الاتصال بالإنترنت؟)، لذلك لا يتوفر التظليل.', pdf_err:'تعذّر تحميل ملف PDF هذا: لم يجده الخادم، ولا على موقع joradp.dz.', s_sum:'المقطع (ملخّص)', s_copy:'نسخ الاستشهاد', s_copied:'تم النسخ ✓',
     kb:'ك.ب', mb:'م.ب', err_type:'صيغة غير مدعومة: PDF أو Word فقط.', err_size:'الملف كبير جدًا (20 م.ب كحد أقصى).', uploading:'جارٍ الرفع…',
     chips:['ما هي حقوقي في حالة الفصل من العمل؟','كيف أؤسس شركة ذات مسؤولية محدودة في الجزائر؟','ما هي البنود الإلزامية في عقد الإيجار؟','ما هو أجل الاستئناف ضد حكم قضائي؟'],
     listen:'أنا أستمع إليك…', help:'دليل الاستخدام', next:'التالي', skip:'تخطي', done:'فهمت',
@@ -800,11 +800,12 @@ async function submit(){
 
 /* ---------- source drawer (one click to the gazette page) ---------- */
 /* ---------- PDF viewer in the side panel (PDF.js + highlights) ----------
-   Needs the PDF to be readable from the browser (CORS). Otherwise it tries PDF_PROXY, then public
-   CORS relays, and finally falls back to the browser's own PDF viewer (no highlight). */
+   joradp.dz does not let a page read its PDFs (CORS), so they come through the API (PDF_PROXY), same-origin:
+   from the local copy of the issues, else downloaded once by the server. If that fails, the browser's
+   own PDF viewer shows the issue (no highlight). */
 const PDFJS_BASE = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
-const PDF_PROXY = '';        // e.g. '/api/pdf?url='  → your backend streams the PDF (recommended in production)
-const CORS_RELAYS = [u => 'https://corsproxy.io/?url=' + encodeURIComponent(u), u => 'https://api.allorigins.win/raw?url=' + encodeURIComponent(u)];
+const PDF_PROXY = API + '/api/pdf?url=';
+const viaProxy = url => PDF_PROXY + encodeURIComponent(url);
 const V = { token: 0, url: '', doc: null, cites: [], active: null, zoom: 1, scale: 1, pages: [], obs: null };
 const docCache = new Map();
 let pdfjsP = null;
@@ -819,16 +820,10 @@ function loadPdfjs(){
   }));
 }
 async function fetchPdfBytes(url){
-  const tries = [url, ...(PDF_PROXY ? [PDF_PROXY + encodeURIComponent(url)] : []), ...CORS_RELAYS.map(f => f(url))];
-  let last;
-  for (const u of tries){
-    try{
-      const r = await fetch(u, { mode: 'cors', credentials: 'omit' }); if (!r.ok) throw new Error('http ' + r.status);
-      const buf = await r.arrayBuffer();
-      if (String.fromCharCode(...new Uint8Array(buf.slice(0, 5))) !== '%PDF-') throw new Error('not a pdf'); return buf;
-    }catch(e){ last = e; }
-  }
-  throw last;
+  const r = await fetch(viaProxy(url), { credentials: 'omit' }); if (!r.ok) throw new Error('http ' + r.status);
+  const buf = await r.arrayBuffer();
+  if (String.fromCharCode(...new Uint8Array(buf.slice(0, 5))) !== '%PDF-') throw new Error('not a pdf');
+  return buf;
 }
 function getDoc(url){
   if (!docCache.has(url)){
@@ -848,23 +843,29 @@ const norm = t => t.normalize('NFKC').replace(/[\u0640\u064B-\u065F\u0670\u200B-
   .replace(/[٠-٩]/g, d => d.charCodeAt(0) - 1632).replace(/[۰-۹]/g, d => d.charCodeAt(0) - 1776)
   .replace(/[أإآٱىةؤئ]/g, c => AR[c]).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
 const rev = t => [...t].reverse().join('');
+// PDF.js gives Arabic one glyph per item, and a ligature glyph with its letters reversed ('في' → 'يف',
+// 'لم' → 'مل'): h3 is the page text with every multi-letter Arabic item put back in order.
+const unlig = n => n.length > 1 && /^[\u0621-\u064A]+$/.test(n) ? rev(n) : n;
 async function pageText(n){
   if (V.doc.text.has(n)) return V.doc.text.get(n);
   const tc = await (await V.doc.pdf.getPage(n)).getTextContent();
   const items = tc.items.filter(it => 'str' in it && it.str).map(it => ({ it, n: norm(it.str) })).filter(x => x.n);
   let pos = 0; const starts = items.map(x => { const s0 = pos; pos += x.n.length; return s0; });
-  const P = { items, starts, h1: items.map(x => x.n).join(''), h2: items.map(x => rev(x.n)).join('') };
+  const P = { items, starts, h1: items.map(x => x.n).join(''), h2: items.map(x => rev(x.n)).join(''), h3: items.map(x => unlig(x.n)).join('') };
   V.doc.text.set(n, P); return P;
 }
 function overlapping(P, a, b){ const out = []; P.items.forEach((x, i) => { if (P.starts[i] < b && P.starts[i] + x.n.length > a) out.push(i); }); return out; }
 function matchOnPage(P, quotes){
+  const hays = [P.h3, P.h1, P.h2];                             // same item lengths: one index for all three
   for (const raw of quotes){                                  // 1) exact passage, normal or reversed extraction
     const q = norm(raw); if (!q) continue;
-    for (const hay of [P.h1, P.h2]) for (const nd of [q, rev(q)]){
+    for (const hay of hays) for (const nd of [q, rev(q)]){
       const at = hay.indexOf(nd); if (at >= 0) return overlapping(P, at, at + nd.length);
     }
   }
-  const toks = [...new Set(quotes.join(' ').split(/[\s،,.;:()«»"'\-–]+/).map(norm).filter(t => t.length >= 3))];   // 2) fuzzy: densest cluster of the passage's words
+  const seg = matchSegments(P, hays, quotes.map(norm).join(''));   // 2) most of it, in 24-character pieces
+  if (seg) return seg;
+  const toks = [...new Set(quotes.join(' ').split(/[\s،,.;:()«»"'\-–]+/).map(norm).filter(t => t.length >= 3))];   // 3) fuzzy: densest cluster of the passage's words
   if (toks.length < 3) return null;
   const hit = P.items.map(x => toks.filter(t => x.n.includes(t) || x.n.includes(rev(t)) || (t.length >= 5 && (x.n.includes(t.slice(1)) || x.n.includes(rev(t).slice(1))))));
   const W = Math.max(6, Math.ceil(toks.length * 1.3)); let best = null;
@@ -875,6 +876,24 @@ function matchOnPage(P, quotes){
   }
   if (!best || best.size < Math.max(3, Math.ceil(toks.length * .5))) return null;
   const out = []; for (let k = best.from; k <= best.to; k++) if (hit[k].length) out.push(k); return out;
+}
+// A passage cut by a column or page break, a footer or a few odd glyphs: its 24-character pieces found on the
+// page, in the largest cluster (pieces less than 400 characters apart); at least 40% of the pieces. Highlights
+// from the first piece found to the last.
+function matchSegments(P, hays, q){
+  const L = 24, segs = [];
+  for (let i = 0; i + L <= q.length; i += L) segs.push(q.slice(i, i + L));
+  if (q.length % L >= 8 && q.length > L) segs.push(q.slice(-L));
+  if (!segs.length) return null;
+  let best = null;
+  for (const hay of hays) for (const r of [false, true]){
+    const spans = segs.map(sg => { const nd = r ? rev(sg) : sg, at = hay.indexOf(nd); return at < 0 ? null : [at, at + L]; }).filter(Boolean).sort((a, b) => a[0] - b[0]);
+    let group = [], top = [];
+    for (const sp of spans){ if (group.length && sp[0] - group[group.length - 1][1] > 400) group = []; group.push(sp); if (group.length > top.length) top = group.slice(); }
+    if (!best || top.length > best.length) best = top;
+  }
+  if (best.length < Math.max(1, Math.ceil(segs.length * .4))) return null;
+  return overlapping(P, best[0][0], best[best.length - 1][1]);              // the whole span, gaps included
 }
 async function locate(ci, n){
   ci._loc = ci._loc || {}; if (n in ci._loc) return ci._loc[n];
@@ -904,15 +923,16 @@ function renderPage(n){
     cv.width = Math.floor(vp.width * dpr); cv.height = Math.floor(vp.height * dpr); cv.style.width = vp.width + 'px'; cv.style.height = vp.height + 'px';
     await page.render({ canvasContext: cv.getContext('2d'), canvas: cv, viewport: vp, transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : null }).promise;
     if (stale()) return;
-    pg.el.prepend(cv); pg.el.classList.add('ready'); await paintHighlights(n, vp);
+    pg.el.querySelectorAll('canvas').forEach(c => c.remove()); pg.el.prepend(cv); pg.el.classList.add('ready'); await paintHighlights(n, vp);
   })().catch(() => {});
 }
+async function repaint(n){ const page = await V.doc.pdf.getPage(n); await paintHighlights(n, page.getViewport({ scale: V.scale })); }
 async function paintHighlights(n, vp){
   const pg = V.pages[n]; pg.el.querySelectorAll('.hl').forEach(e => e.remove());
   const add = (x, y, w, h, ci) => { const d = document.createElement('div'); d.className = 'hl' + (ci === V.active ? ' on' : ''); d.style.cssText = 'left:' + x + 'px;top:' + y + 'px;width:' + w + 'px;height:' + h + 'px'; pg.el.append(d); };
   for (const ci of V.cites){
     if (ci.boxes && ci.boxes.some(b => b.page === n)){ ci.boxes.filter(b => b.page === n).forEach(b => add(b.x * vp.width, b.y * vp.height, b.w * vp.width, b.h * vp.height, ci)); continue; }
-    if ((ci.page || 1) !== n && ci.page) continue;
+    if (ci.page && ci.page !== n) continue;
     const hits = await locate(ci, n); if (!hits) continue;
     const P = await pageText(n);
     hits.forEach(i => { const it = P.items[i].it, m = mul(vp.transform, it.transform), h = Math.hypot(m[2], m[3]), w = it.width * vp.scale;
@@ -924,12 +944,20 @@ async function focusCite(ci){
   document.querySelectorAll('.dtab').forEach(b => b.setAttribute('aria-pressed', b._ci === ci));
   $('#s_text').textContent = ci.text + ' · ' + ci.article; $('#s_jo').textContent = [ci.jo, ci.page ? T[lang].s_pg + ' ' + ci.page : ''].filter(Boolean).join(' — ');
   $('#s_open').href = ci.page_url + (ci.page ? '#page=' + ci.page : '');
-  if (!ci.page && (ci.highlight || ci.quote)){                       // backend gave no page: find it
-    for (let n = 1; n <= V.doc.pdf.numPages; n++){ if (await locate(ci, n)){ ci.page = n; break; } if (tok !== V.token) return; }
+  if (ci.highlight || ci.quote){
+    if (!ci.page){                                                  // backend gave no page: find it
+      for (let n = 1; n <= V.doc.pdf.numPages; n++){ if (await locate(ci, n)){ ci.page = n; break; } if (tok !== V.token) return; }
+    } else if (!ci._checked){                                       // an article that starts at the foot of a page
+      ci._checked = true;                                           // may be mostly on the next one
+      if (!(await locate(ci, ci.page))) for (const m of [ci.page + 1, ci.page - 1]) if (m >= 1 && m <= V.doc.pdf.numPages && await locate(ci, m)){ ci.page = m; break; }
+      if (tok !== V.token) return;
+    }
   }
-  const n = ci.page || 1; V.pages.forEach((p, i) => { if (p && p.p && V.cites.length) { p.p = null; if (p.el.classList.contains('ready')) renderPage(i); } });
+  const n = ci.page || 1;
+  await Promise.all(V.pages.map((p, i) => p && p.el.classList.contains('ready') && i !== n ? repaint(i) : null));   // the active passage changed
   const sc = $('#pdfscroll'), el = V.pages[n].el; sc.scrollTo({ top: el.offsetTop - 12, behavior: 'auto' });
-  await renderPage(n); if (tok !== V.token) return;
+  if (el.classList.contains('ready')) await repaint(n); else await renderPage(n);
+  if (tok !== V.token) return;
   const on = el.querySelector('.hl.on'), note = $('#dnote');
   if (on) sc.scrollTo({ top: Math.max(0, el.offsetTop + on.offsetTop - sc.clientHeight / 3), behavior: 'smooth' });
   const hasHL = (ci.boxes && ci.boxes.length) || (await locate(ci, n));
@@ -948,7 +976,7 @@ $('#zIn').onclick = () => setZoom(V.zoom + .25); $('#zOut').onclick = () => setZ
 
 function showFallback(ci, why){
   $('#pdfload').hidden = true; $('#pdfpages').replaceChildren(); V.doc = null;
-  const f = $('#pdfframe'); f.hidden = false; f.src = ci.page_url + (ci.page ? '#page=' + ci.page : '');
+  const f = $('#pdfframe'); f.hidden = false; f.src = viaProxy(ci.page_url) + (ci.page ? '#page=' + ci.page : '');
   ['pgPrev', 'pgNext', 'zIn', 'zOut'].forEach(id => $('#' + id).disabled = true); $('#pgInfo').textContent = ci.page ? T[lang].s_pg + ' ' + ci.page : '–';
   const note = $('#dnote'); note.hidden = false; note.textContent = why === 'err' ? T[lang].pdf_err : T[lang].pdf_cors;
 }
@@ -970,7 +998,7 @@ async function openSource(ci, all){
   try{
     V.doc = await getDoc(ci.page_url); if (tok !== V.token) return;
     $('#pdfload').hidden = true; mountPages(); await focusCite(ci);
-  }catch(e){ if (tok === V.token) showFallback(ci, /pdfjs/.test(e.message) ? 'cors' : 'cors'); }
+  }catch(e){ if (tok === V.token) showFallback(ci, /pdfjs/.test(e.message) ? 'cors' : 'err'); }
 }
 function closeSrc(){ document.body.classList.remove('src'); V.token++; const f = $('#pdfframe'); f.removeAttribute('src'); f.hidden = true; }
 $('#closeSrc').onclick = closeSrc; $('#scrim').onclick = closeSrc;

@@ -32,6 +32,8 @@ class Settings:
     workbench_mode: str = "real"            # real: the competition pipeline | mock: canned answers (tests, demos)
     workbench_config: Path = REPO / "legal-workbench" / "config" / "competition.yaml"
     frontend_dir: Path = REPO / "frontend"
+    pdf_dir: Path = REPO.parent / "Melio_team-pdfs" / "data"     # <pdf_dir>/{fr,ar}/F2026018.pdf
+    pdf_cache: Path = BACKEND / "data" / "pdf-cache"             # issues downloaded from joradp.dz
     max_files: int = 5
     max_file_mb: int = 20                   # the frontend's limit too
 
@@ -50,4 +52,6 @@ class Settings:
             workbench_mode=env("MIZAN_WORKBENCH", cls.workbench_mode),
             workbench_config=Path(env("MIZAN_WB_CONFIG", cls.workbench_config)),
             frontend_dir=Path(env("MIZAN_FRONTEND", cls.frontend_dir)),
+            pdf_dir=Path(env("MIZAN_PDF_DIR", cls.pdf_dir)),
+            pdf_cache=Path(env("MIZAN_PDF_CACHE", cls.pdf_cache)),
         )
