@@ -97,7 +97,7 @@ for the cards, then only their domain is kept. Code: `mizan_api/insights.py`.
 
 ## PDF export
 
-"Enregistrer en PDF" (under each answer) and "Exporter la conversation (PDF)" (user menu) call
+"Enregistrer en PDF" (under each answer) and "Télécharger le compte rendu de la consultation (PDF)" (user menu) call
 `POST /api/export/pdf`, which renders `mizan_api/pdf/template.html` (the design team's layout) with WeasyPrint.
 WeasyPrint needs Pango: on Linux `apt install libpango-1.0-0 libpangoft2-1.0-0`; on Windows install MSYS2, then
 `pacman -S mingw-w64-ucrt-x86_64-pango` (found in `C:/msys64/ucrt64/bin`, or set `MIZAN_PDF_DLLS`). Without it
