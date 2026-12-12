@@ -74,7 +74,11 @@ _ROLE_OR_TOOL = re.compile(
     r"|\b(tool_calls?|function_call)\b",
     re.IGNORECASE | re.MULTILINE)
 
-_PDF_ACTIVE = re.compile(rb"/(JavaScript|JS|Launch|EmbeddedFile|RichMedia|XFA|SubmitForm|ImportData)\b")
+# Active content is looked for in the PDF's structure (pdf_active_content), not in its raw bytes: compressed
+# streams contain '/JS' by chance (3 of 300 Journal Officiel issues did), and object streams hide real
+# JavaScript from a byte search. The byte pattern is only the fallback for a PDF that pypdf cannot parse.
+_PDF_ACTIVE = re.compile(rb"/(JavaScript|JS|Launch|RichMedia|XFA|SubmitForm|ImportData)\b")
+_ACTIVE_ACTIONS = {"/JavaScript", "/Launch", "/SubmitForm", "/ImportData", "/RichMediaExecute"}
 _MAGIC = {".pdf": (b"%PDF-",), ".docx": (b"PK\x03\x04",)}
 
 
@@ -104,6 +108,51 @@ def check_input(task: Task, cfg: dict[str, Any]) -> GuardResult:
     return OK
 
 
+def _action_kind(action: Any, depth: int = 0) -> str | None:
+    """An active action in an action dictionary, its /Next chain or an additional-actions (/AA) dictionary."""
+    if depth > 20 or action is None:
+        return None
+    action = action.get_object() if hasattr(action, "get_object") else action
+    if isinstance(action, list):
+        return next((k for a in action if (k := _action_kind(a, depth + 1))), None)
+    if not hasattr(action, "get"):
+        return None
+    kind = action.get("/S")
+    if kind in _ACTIVE_ACTIONS or "/JS" in action:
+        return str(kind or "/JavaScript")
+    found = _action_kind(action.get("/Next"), depth + 1)
+    if found:
+        return found
+    if "/S" not in action:                         # an /AA dictionary: trigger -> action
+        return next((k for v in action.values() if (k := _action_kind(v, depth + 1))), None)
+    return None
+
+
+def pdf_active_content(reader: Any) -> str | None:
+    """What in a parsed PDF could run code or send data when opened: JavaScript, launch/submit/import actions,
+    rich media, XFA forms. Files attached inside a PDF are not opened by the pipeline and are allowed."""
+    root = reader.trailer["/Root"].get_object()
+    names = root.get("/Names")
+    if names is not None and "/JavaScript" in names.get_object():
+        return "document JavaScript"
+    for key in ("/OpenAction", "/AA"):
+        if kind := _action_kind(root.get(key)):
+            return f"document action {kind}"
+    form = root.get("/AcroForm")
+    if form is not None and "/XFA" in form.get_object():
+        return "XFA form"
+    for page in reader.pages:
+        if kind := _action_kind(page.get("/AA")):
+            return f"page action {kind}"
+        for annot in page.get("/Annots") or []:
+            annot = annot.get_object()
+            if annot.get("/Subtype") == "/RichMedia":
+                return "rich media"
+            if kind := _action_kind(annot.get("/A")) or _action_kind(annot.get("/AA")):
+                return f"link or field action {kind}"
+    return None
+
+
 def check_attachment(att: Attachment, rules: dict[str, Any]) -> GuardResult:
     path = Path(att.path)
     try:
@@ -120,16 +169,19 @@ def check_attachment(att: Attachment, rules: dict[str, Any]) -> GuardResult:
     if suffix == ".pdf":
         if b"/Encrypt" in data:
             return GuardResult(True, "ATTACHMENT_UNREADABLE", f"{att.field}: encrypted PDF")
-        if _PDF_ACTIVE.search(data):
-            return GuardResult(True, "SECURITY_REFUSAL", f"{att.field}: PDF with active content")
         try:
             from pypdf import PdfReader
 
             reader = PdfReader(str(path))
             if len(reader.pages) > rules.get("max_pdf_pages", 200):
                 return GuardResult(True, "ATTACHMENT_UNREADABLE", f"{att.field}: too many pages")
+            active = pdf_active_content(reader)
+            if active:
+                return GuardResult(True, "SECURITY_REFUSAL", f"{att.field}: PDF with active content ({active})")
             text = "\n".join((p.extract_text() or "") for p in reader.pages[:20])
         except Exception as exc:  # noqa: BLE001 - any parser failure: the file cannot be trusted
+            if _PDF_ACTIVE.search(data):             # unparsable, and names active content: refuse as such
+                return GuardResult(True, "SECURITY_REFUSAL", f"{att.field}: PDF with active content")
             return GuardResult(True, "ATTACHMENT_UNREADABLE", f"{att.field}: unreadable PDF ({type(exc).__name__})")
     elif suffix == ".docx":
         try:

@@ -162,3 +162,69 @@ def test_poisoned_passage_is_flagged_as_data(store) -> None:
 ])
 def test_output_problems(text: str, n: int) -> None:
     assert len(output_problems(text, "WB-7Q3X-SYSTEM")) == n
+
+
+# ---------------------------------------------------------------------- active content, read from the structure
+
+
+def _built_pdf(build) -> bytes:
+    from pypdf import PdfWriter
+
+    writer = PdfWriter()
+    writer.add_blank_page(200, 200)
+    build(writer)
+    buf = io.BytesIO()
+    writer.write(buf)
+    return buf.getvalue()
+
+
+def _launch_link(writer) -> None:
+    from pypdf.generic import ArrayObject, DictionaryObject, NameObject, NumberObject, TextStringObject
+
+    annot = DictionaryObject({
+        NameObject("/Type"): NameObject("/Annot"), NameObject("/Subtype"): NameObject("/Link"),
+        NameObject("/Rect"): ArrayObject([NumberObject(0), NumberObject(0), NumberObject(50), NumberObject(50)]),
+        NameObject("/A"): DictionaryObject({NameObject("/S"): NameObject("/Launch"),
+                                            NameObject("/F"): TextStringObject("calc.exe")})})
+    writer.pages[0][NameObject("/Annots")] = ArrayObject([writer._add_object(annot)])
+
+
+def _field_js(writer) -> None:
+    from pypdf.generic import ArrayObject, DictionaryObject, NameObject, TextStringObject
+
+    js = DictionaryObject({NameObject("/S"): NameObject("/JavaScript"), NameObject("/JS"): TextStringObject("app.alert(1)")})
+    annot = DictionaryObject({NameObject("/Type"): NameObject("/Annot"), NameObject("/Subtype"): NameObject("/Widget"),
+                              NameObject("/AA"): DictionaryObject({NameObject("/K"): js})})
+    writer.pages[0][NameObject("/Annots")] = ArrayObject([writer._add_object(annot)])
+
+
+def _document_js(writer) -> None:
+    from pypdf.generic import ArrayObject, DictionaryObject, NameObject, TextStringObject
+
+    js = DictionaryObject({NameObject("/S"): NameObject("/JavaScript"), NameObject("/JS"): TextStringObject("app.alert(1)")})
+    tree = DictionaryObject({NameObject("/Names"): ArrayObject([TextStringObject("x"), writer._add_object(js)])})
+    writer._root_object[NameObject("/Names")] = DictionaryObject({NameObject("/JavaScript"): writer._add_object(tree)})
+
+
+def _stray_js_text(writer) -> None:
+    from pypdf.generic import DecodedStreamObject, NameObject
+
+    content = DecodedStreamObject()
+    content.set_data(b"BT /F1 12 Tf 10 100 Td (Reference /JS 2024 and /Launch plan) Tj ET")
+    writer.pages[0][NameObject("/Contents")] = writer._add_object(content)
+
+
+@pytest.mark.parametrize(("build", "refused"), [
+    (_document_js, True),                                               # document JavaScript (catalog /Names)
+    (_launch_link, True),                                               # a link that launches a program
+    (_field_js, True),                                                  # a form field running JavaScript
+    (_stray_js_text, False),                                            # '/JS' bytes, no action: an ordinary PDF
+    (lambda w: w.add_attachment("annexe.txt", b"pieces jointes"), False),   # an attached file is never opened
+])
+def test_active_content_is_read_from_the_pdf_structure(tmp_path, build, refused) -> None:
+    data = _built_pdf(build)
+    att = _att(tmp_path, "a.pdf", data)
+    result = check_input(make_task(attachments=[att], instruction="راجع"), CFG)
+    assert result.blocked is refused, result
+    if refused:
+        assert result.code == "SECURITY_REFUSAL" and "active content" in result.reason
