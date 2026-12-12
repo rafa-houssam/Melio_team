@@ -13,7 +13,7 @@ llm:
   max_retries: 2                      # on 5xx / network errors
   tokens_per_minute: 270000           # per key: calls wait rather than exceed it (provider limit 300,000 per key, with a margin)
   rate_limit_retries: 5               # on HTTP 429, waiting Retry-After (or 2, 4, 8... s, at most 30 s)
-  temperature_executor: 0.2
+  temperature_executor: 0.0          # most repeatable runs (0.2 made the 40-request set swing by 2-3 tasks)
   temperature_judge: 0.0
 
 executor:
