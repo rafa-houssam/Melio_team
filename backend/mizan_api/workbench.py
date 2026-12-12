@@ -57,7 +57,10 @@ DRAFT_LINE = ("This request asks you to WRITE a document. Refusing is not allowe
               "only where a clause rests on one, write every other clause as a proposal, and turn any of the user's wishes "
               "that the retrieved law forbids into its lawful version with a short note. Keep the research short: about 6 "
               "searches, then write. Give each clause of the document as a claim: kind `proposal` when it rests on no "
-              "passage (no label needed in a document), `legal_rule` with its chunk_id when it does.")
+              "passage (no label needed in a document), `legal_rule` with its chunk_id when it does. Cite a passage only if it "
+              "applies to the user's own case: a rule written for civil servants, magistrates, bailiffs, a ministry or one "
+              "profession does not apply to a private company, so do not cite it; write that clause as a proposal instead. "
+              "Fewer, exact citations are better than many loose ones.")
 
 
 def is_drafting(question: str) -> bool:
