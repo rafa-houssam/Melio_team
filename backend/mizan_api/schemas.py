@@ -69,6 +69,7 @@ class SourceCitation(BaseModel):
     passage_id: str | None = None
     page_url: str | None = None          # the Journal Officiel issue, for the source viewer
     page: int | None = None              # its PDF page where the cited passage starts
+    jo: str | None = None                # the issue: "JORA n° 18 · 15 mars 2026"
     highlight: list[str] = []            # the passage text(s), which the viewer finds and highlights
 
 
@@ -94,3 +95,26 @@ class ReportRequest(BaseModel):
 class ReportUpdate(BaseModel):
     status: Literal["prepared", "transmitted", "cancelled"]
     reference: str | None = Field(default=None, max_length=200)
+
+
+class ExportCitation(BaseModel):
+    text: str = Field(default="", max_length=500)
+    article: str = Field(default="", max_length=200)
+    jo: str | None = Field(default=None, max_length=200)
+    page: int | None = None
+    highlight: list[str] = Field(default=[], max_length=20)
+
+
+class ExportExchange(BaseModel):
+    question: str = Field(max_length=20000)
+    answer: str = Field(max_length=60000)
+    lang: Literal["fr", "ar"] = "fr"
+    asked_at: str | None = Field(default=None, max_length=40)
+    citations: list[ExportCitation] = Field(default=[], max_length=60)
+
+
+class ExportRequest(BaseModel):
+    """What the page sends to save the chat (or one answer) as a PDF."""
+
+    lang: Literal["fr", "ar"] = "fr"
+    exchanges: list[ExportExchange] = Field(min_length=1, max_length=100)

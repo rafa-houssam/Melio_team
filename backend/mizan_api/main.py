@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -13,17 +14,19 @@ from pathlib import Path
 from typing import Annotated
 
 from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile, status
-from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse
+from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.staticfiles import StaticFiles
 
 from mizan_api import google
 from mizan_api.db import User, UsernameTaken, UserStore
+from mizan_api.export import ExportUnavailable, render_pdf
 from mizan_api.followup import parse_history
 from mizan_api.moderation import ModerationStore, Verdict, report_text
 from mizan_api.pdfs import NotAnIssue, PdfLibrary, Unavailable
 from mizan_api.schemas import (
     Credentials,
+    ExportRequest,
     FlagReview,
     Profile,
     ReportRequest,
@@ -201,6 +204,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(exc)) from None
         background.add_task(moderate, user.id, answer.asked or question.strip(), lang, answer)
         return answer
+
+    @app.post("/api/export/pdf")
+    async def export_pdf(body: ExportRequest, user: Me) -> Response:
+        """The chat, or one answer, as a PDF report (mizan_api/pdf/template.html)."""
+        try:
+            pdf, ref = await asyncio.to_thread(
+                render_pdf, [e.model_dump() for e in body.exchanges],
+                {"username": user.username, "name": user.display_name, "email": user.email}, body.lang)
+        except ExportUnavailable as exc:
+            log.error("%s", exc)
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "PDF export is not available on this server") from None
+        return Response(pdf, media_type="application/pdf",
+                        headers={"Content-Disposition": f'attachment; filename="mizan-{ref}.pdf"'})
 
     @app.get("/api/pdf")
     async def pdf(url: str) -> FileResponse:

@@ -75,3 +75,11 @@ offence is flagged (questions about the law are not). A user with `MIZAN_FLAG_TH
 `MIZAN_FLAG_WINDOW_DAYS`, or one serious or confirmed flag, is listed on `/admin`. Administrators are the
 accounts named in `MIZAN_ADMINS` (they sign in as usual; the menu then shows "Modération"). They confirm or
 dismiss each flag, prepare a dossier, download it and record its transmission. Nothing is sent automatically.
+
+## PDF export
+
+"Enregistrer en PDF" (under each answer) and "Exporter la conversation (PDF)" (user menu) call
+`POST /api/export/pdf`, which renders `mizan_api/pdf/template.html` (the design team's layout) with WeasyPrint.
+WeasyPrint needs Pango: on Linux `apt install libpango-1.0-0 libpangoft2-1.0-0`; on Windows install MSYS2, then
+`pacman -S mingw-w64-ucrt-x86_64-pango` (found in `C:/msys64/ucrt64/bin`, or set `MIZAN_PDF_DLLS`). Without it
+the endpoint answers 503 and the rest of the app works.

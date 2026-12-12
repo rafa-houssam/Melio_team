@@ -146,9 +146,20 @@ def with_sources(answer: dict[str, Any], store: Any = None) -> WorkbenchAnswer:
         citations.append(SourceCitation(
             **c, passage_id=ids[0] if ids else None, page_url=pdf_url(ids[0]) if ids else None,
             page=chunks[0].pages[0] if chunks and chunks[0].pages else None,
+            jo=issue_label(chunks[0]) if chunks else None,
             highlight=[ch.text for ch in chunks]))
     return WorkbenchAnswer(answer=link_marks(answer["answer"], number), refused=answer["refused"],
                            citations=citations, passages=answer["passages"])
+
+
+def issue_label(chunk: Any) -> str:
+    """The Journal Officiel issue of a passage, in its language: "JORA n° 18 · 15 mars 2026"."""
+    from mizan_api.export import long_date
+
+    lang = "ar" if chunk.lang == "ar" else "fr"
+    when = long_date(chunk.issue_date, lang, time=False) if chunk.issue_date else str(chunk.issue_year)
+    return (f"الجريدة الرسمية العدد {chunk.issue_no} · {when}" if lang == "ar"
+            else f"JORA n° {chunk.issue_no} · {when}")
 
 
 def link_marks(text: str, number: dict[tuple[str, str], int]) -> str:
