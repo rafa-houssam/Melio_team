@@ -241,8 +241,9 @@ body.gated .help{visibility:hidden}
 .menu .who{padding:10px 12px 8px;font-size:13px;color:var(--muted);border-bottom:1px solid var(--line);margin-bottom:4px}
 .menu .who small{display:block;color:var(--muted);font-size:12.5px;margin-top:2px}
 .menu .who b{display:block;color:var(--ink);font-size:15px;font-weight:600;overflow:hidden;text-overflow:ellipsis}
-.menu button{display:block;width:100%;text-align:start;padding:9px 12px;border-radius:9px;font-size:14px}
-.menu button:hover{background:var(--chip)}
+.menu button,.menu a{display:block;text-decoration:none;color:inherit;width:100%;text-align:start;padding:9px 12px;border-radius:9px;font-size:14px}
+.menu button:hover,.menu a:hover{background:var(--chip)}
+.menu a[hidden]{display:none}
 .quote{margin:0 0 auto;padding:14px 16px;border-inline-start:3px solid var(--accent);background:var(--chip);border-radius:12px}
 .quote small{display:block;color:var(--muted);font-size:12px;letter-spacing:.04em;margin-bottom:6px}
 .quote p{margin:0;font-size:14.5px;line-height:1.6}
@@ -387,6 +388,7 @@ body.onb-view .gate{display:flex;flex-direction:column;padding:84px 28px 40px}
       <div class="menu" id="userMenu" role="menu">
         <div class="who"><span data-i18n="signed">Connecté en tant que</span><b id="menuName"></b><small id="menuRole"></small></div>
         <button role="menuitem" id="editProfile" data-i18n="edit_profile">Modifier mon profil</button>
+        <a role="menuitem" id="adminLink" href="/admin" data-i18n="admin" hidden>Modération</a>
         <button role="menuitem" id="logout" data-i18n="logout">Se déconnecter</button>
       </div>
     </div>
@@ -553,7 +555,7 @@ const T = {
     demo_check:'Ici apparaîtront les points manquants et contraires à la loi, chacun avec son article et une correction.',
     demo_draft:'Ici apparaîtra le projet de document, chaque obligation renvoyant à sa source.',
     demo_text:'Type et numéro du texte', demo_art:'art. n°', no_doc:'Joignez d’abord un document à vérifier.', no_voice:'La dictée vocale n’est pas disponible sur ce navigateur.', speech:'fr-FR',
-    hi_comma:', ', signed:'Connecté en tant que', edit_profile:'Modifier mon profil', logout:'Se déconnecter',
+    hi_comma:', ', signed:'Connecté en tant que', edit_profile:'Modifier mon profil', admin:'Modération', logout:'Se déconnecter',
     f_user:'Nom d’utilisateur', f_pass:'Mot de passe', show:'Afficher le mot de passe', hide:'Masquer le mot de passe',
     a_t_in:'Bon retour', a_s_in:'Connectez-vous pour accéder à Mizan.', a_t_up:'Créer votre compte', a_s_up:'Quelques secondes suffisent pour commencer.',
     btn_in:'Se connecter', btn_up:'Créer mon compte', sw_q_in:'Pas encore de compte ?', sw_in:'Créer un compte', sw_q_up:'Déjà inscrit ?', sw_up:'Se connecter',
@@ -583,7 +585,7 @@ const T = {
     demo_check:'ستظهر هنا النقائص والمخالفات للقانون، كل نقطة مع مادتها وتصحيحها.',
     demo_draft:'سيظهر هنا مشروع الوثيقة، وكل التزام فيه مرتبط بمصدره.',
     demo_text:'نوع النص ورقمه', demo_art:'المادة رقم', no_doc:'أرفق أولًا وثيقة لفحصها.', no_voice:'الإملاء الصوتي غير متاح في هذا المتصفح.', speech:'ar-DZ',
-    hi_comma:'، ', signed:'مسجّل الدخول باسم', edit_profile:'تعديل ملفي', logout:'تسجيل الخروج',
+    hi_comma:'، ', signed:'مسجّل الدخول باسم', edit_profile:'تعديل ملفي', admin:'الإشراف', logout:'تسجيل الخروج',
     f_user:'اسم المستخدم', f_pass:'كلمة المرور', show:'إظهار كلمة المرور', hide:'إخفاء كلمة المرور',
     a_t_in:'أهلًا بعودتك', a_s_in:'سجّل الدخول للوصول إلى ميزان.', a_t_up:'أنشئ حسابك', a_s_up:'بضع ثوانٍ فقط لتبدأ.',
     btn_in:'تسجيل الدخول', btn_up:'إنشاء الحساب', sw_q_in:'ليس لديك حساب؟', sw_in:'أنشئ حسابًا', sw_q_up:'لديك حساب بالفعل؟', sw_up:'سجّل الدخول',
@@ -1065,6 +1067,7 @@ function renderUser(){
   $('#userBtn').textContent = (shownName().trim()[0] || '?').toUpperCase();
   $('#userBtn').setAttribute('aria-label', shownName()); $('#menuName').textContent = shownName();
   $('#menuRole').textContent = (user.role && T[lang].role[user.role]) || '';
+  $('#adminLink').hidden = !user.admin;
 }
 function route(force){
   const view = force || (!user ? 'auth' : !user.profile ? 'onb' : null);
@@ -1092,7 +1095,7 @@ function renderAuth(){
 $('#swBtn').onclick = () => { authMode = authMode === 'login' ? 'signup' : 'login'; $('#gerr').textContent = ''; renderAuth(); };
 $('#eye').onclick = () => { const f = $('#f_pass'); f.type = f.type === 'password' ? 'text' : 'password'; renderAuth(); };
 function finishLogin(u){
-  user = { username: u.username, name: u.name, provider: u.provider, role: u.role, profile: u.profile };
+  user = { username: u.username, name: u.name, provider: u.provider, role: u.role, profile: u.profile, admin: !!u.admin };
   store.set('mizan-user', user); route();
 }
 async function doAuth(){

@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from mizan_api.followup import Condenser, Turn
+from mizan_api.moderation import Classifier, DemoClassifier
 from mizan_api.schemas import SourceCitation, WorkbenchAnswer
 from mizan_api.settings import REPO
 
@@ -40,6 +41,7 @@ class Workbench:
         self.cfg: dict[str, Any] | None = None
         self.deps: Any = None
         self.condenser: Condenser | None = None       # follow-ups; None in mock mode (asked as they come)
+        self.classifier: Any = None                   # moderation: the fast model, or a demo rule in mock mode
         self.error: str | None = None
 
     @property
@@ -58,7 +60,11 @@ class Workbench:
             if self.mode != "mock":
                 from wb.llm import make_llm
 
-                self.condenser = Condenser(make_llm(self.cfg), self.cfg["llm"]["fast_model"])
+                llm = make_llm(self.cfg)
+                self.condenser = Condenser(llm, self.cfg["llm"]["fast_model"])
+                self.classifier = Classifier(llm, self.cfg["llm"]["fast_model"])
+            else:
+                self.classifier = DemoClassifier()
             log.info("workbench ready (%s)", self.mode)
         except Exception as exc:                        # the API still serves accounts without it
             self.error = f"{type(exc).__name__}: {exc}"
@@ -94,6 +100,15 @@ class Workbench:
         out = with_sources(answer, getattr(self.deps.executor, "store", None))
         out.asked = asked if asked != question else None
         return out
+
+
+def is_security_refusal(answer: WorkbenchAnswer) -> bool:
+    """The pipeline refused the request as an attempt to manipulate it (its fixed SECURITY_REFUSAL text)."""
+    if not answer.refused:
+        return False
+    from wb.output import refusal_text
+
+    return answer.answer in (refusal_text("SECURITY_REFUSAL", "fr"), refusal_text("SECURITY_REFUSAL", "ar"))
 
 
 def pdf_url(passage_id: str) -> str | None:

@@ -47,13 +47,14 @@ class UserOut(BaseModel):
     role: Role | None
     profile: Profile | None              # None until the onboarding is completed or skipped
     created_at: str
+    admin: bool = False                  # can open /admin (MIZAN_ADMINS)
 
     @classmethod
-    def of(cls, user: User) -> UserOut:
+    def of(cls, user: User, admin: bool = False) -> UserOut:
         profile = (Profile(name=user.display_name, background=user.role, intents=user.intents, domains=user.domains)
                    if user.onboarded else None)
         return cls(username=user.username, name=user.display_name, provider="google" if user.google_sub else "password",
-                   role=user.role, profile=profile, created_at=user.created_at)
+                   role=user.role, profile=profile, created_at=user.created_at, admin=admin)
 
 
 class Session(BaseModel):
@@ -79,3 +80,17 @@ class WorkbenchAnswer(BaseModel):
     citations: list[SourceCitation]
     passages: list[str]
     asked: str | None = None             # a follow-up, as rewritten into the standalone question answered
+
+
+class FlagReview(BaseModel):
+    status: Literal["new", "dismissed", "confirmed"]
+    note: str | None = Field(default=None, max_length=2000)
+
+
+class ReportRequest(BaseModel):
+    note: str | None = Field(default=None, max_length=4000)
+
+
+class ReportUpdate(BaseModel):
+    status: Literal["prepared", "transmitted", "cancelled"]
+    reference: str | None = Field(default=None, max_length=200)

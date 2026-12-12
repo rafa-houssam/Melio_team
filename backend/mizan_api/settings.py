@@ -39,6 +39,10 @@ class Settings:
     public_url: str = ""                   # e.g. https://mizan.example; empty: the URL the request came to
     max_files: int = 5
     max_file_mb: int = 20                   # the frontend's limit too
+    admins: frozenset[str] = frozenset()    # usernames (lower case) that can open /admin, the moderation dashboard
+    flag_threshold: int = 3                 # flags within flag_window_days that list a user for review
+    flag_window_days: int = 30
+    moderation: bool = True                 # check each question for requests to help commit an offence
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -61,4 +65,8 @@ class Settings:
             google_client_secret=env("GOOGLE_CLIENT_SECRET", ""),
             public_url=env("MIZAN_PUBLIC_URL", "").rstrip("/"),
             pdf_cache=Path(env("MIZAN_PDF_CACHE", cls.pdf_cache)),
+            admins=frozenset(n.strip().lower() for n in env("MIZAN_ADMINS", "").split(",") if n.strip()),
+            flag_threshold=int(env("MIZAN_FLAG_THRESHOLD", cls.flag_threshold)),
+            flag_window_days=int(env("MIZAN_FLAG_WINDOW_DAYS", cls.flag_window_days)),
+            moderation=env("MIZAN_MODERATION", "on").lower() not in ("off", "0", "false", "no"),
         )

@@ -8,22 +8,33 @@ from __future__ import annotations
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from dataclasses import asdict
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile, status
-from fastapi.responses import FileResponse, RedirectResponse
+from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile, status
+from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.staticfiles import StaticFiles
 
 from mizan_api import google
 from mizan_api.db import User, UsernameTaken, UserStore
 from mizan_api.followup import parse_history
+from mizan_api.moderation import ModerationStore, Verdict, report_text
 from mizan_api.pdfs import NotAnIssue, PdfLibrary, Unavailable
-from mizan_api.schemas import Credentials, Profile, Session, UserOut, WorkbenchAnswer
+from mizan_api.schemas import (
+    Credentials,
+    FlagReview,
+    Profile,
+    ReportRequest,
+    ReportUpdate,
+    Session,
+    UserOut,
+    WorkbenchAnswer,
+)
 from mizan_api.security import check_password, hash_password, make_token, read_token
 from mizan_api.settings import Settings
-from mizan_api.workbench import DOCUMENT_TYPES, NotReady, Workbench
+from mizan_api.workbench import DOCUMENT_TYPES, NotReady, Workbench, is_security_refusal
 
 log = logging.getLogger(__name__)
 bearer = HTTPBearer(auto_error=False)
@@ -41,11 +52,26 @@ def current_user(request: Request, creds: Annotated[HTTPAuthorizationCredentials
 Me = Annotated[User, Depends(current_user)]
 
 
+def is_admin(request: Request, user: User) -> bool:
+    return user.username.lower() in request.app.state.settings.admins
+
+
+def admin_user(request: Request, user: Me) -> User:
+    """A signed-in administrator (MIZAN_ADMINS), else 403."""
+    if not is_admin(request, user):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "administrators only")
+    return user
+
+
+Admin = Annotated[User, Depends(admin_user)]
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings.from_env()
     users = UserStore(settings.db_path)
     workbench = Workbench(settings.workbench_mode, settings.workbench_config)
     pdfs = PdfLibrary(settings.pdf_dir, settings.pdf_cache)
+    moderation = ModerationStore(settings.db_path, settings.flag_threshold, settings.flag_window_days)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -54,10 +80,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(title="Mizan API", version="0.1.0", lifespan=lifespan)
     app.state.settings, app.state.users, app.state.workbench, app.state.pdfs = settings, users, workbench, pdfs
+    app.state.moderation = moderation
     app.state.google_transport = None                  # tests replace Google with a mock transport
 
+    def out(user: User) -> UserOut:
+        return UserOut.of(user, admin=user.username.lower() in settings.admins)
+
     def session(user: User) -> Session:
-        return Session(access_token=make_token(user.id, settings.jwt_secret, settings.token_hours), user=UserOut.of(user))
+        return Session(access_token=make_token(user.id, settings.jwt_secret, settings.token_hours), user=out(user))
 
     # ------------------------------------------------------------------ accounts
 
@@ -118,11 +148,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/me")
     def me(user: Me) -> UserOut:
-        return UserOut.of(user)
+        return out(user)
 
     @app.put("/api/profile")
     def save_profile(body: Profile, user: Me) -> UserOut:
-        return UserOut.of(users.save_profile(user.id, body.name, body.background, list(body.intents), list(body.domains)))
+        return out(users.save_profile(user.id, body.name, body.background, list(body.intents), list(body.domains)))
 
     # ------------------------------------------------------------------ workbench
 
@@ -130,8 +160,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def health() -> dict[str, object]:
         return {"ok": True, "workbench": "ready" if workbench.ready else (workbench.error or "loading")}
 
+    async def moderate(user_id: int, question: str, lang: str, answer: WorkbenchAnswer) -> None:
+        """After the answer is sent: flag a request for help to commit an offence, or one the pipeline refused
+        as an attempt to manipulate it. Never raises (the user already has the answer)."""
+        try:
+            if is_security_refusal(answer):
+                moderation.add(user_id, question, lang, Verdict(flag=True, category="manipulation", severity="low",
+                               reason="refused by the pipeline as an attempt to manipulate it"), "security_refusal")
+                return
+            if settings.moderation and question.strip() and workbench.classifier is not None:
+                verdict = await workbench.classifier.check(question)
+                if verdict is not None:
+                    moderation.add(user_id, question, lang, verdict, "classifier")
+        except Exception:
+            log.exception("moderation failed")
+
     @app.post("/api/workbench")
-    async def ask(user: Me, question: Annotated[str, Form()] = "", lang: Annotated[str, Form()] = "fr",
+    async def ask(user: Me, background: BackgroundTasks, question: Annotated[str, Form()] = "", lang: Annotated[str, Form()] = "fr",
                   history: Annotated[str, Form()] = "",
                   files: Annotated[list[UploadFile] | None, File()] = None) -> WorkbenchAnswer:
         """One chat message. `history`: the earlier turns of this chat, a JSON list of {question, answer}
@@ -149,11 +194,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if len(data) > settings.max_file_mb * 1024 * 1024:
                 raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, f"documents are limited to {settings.max_file_mb} MB")
             documents.append((f.filename or "document", data))
+        lang = lang if lang in ("fr", "ar") else "fr"
         try:
-            return await workbench.ask(question.strip(), documents, lang if lang in ("fr", "ar") else "fr",
-                                       parse_history(history))
+            answer = await workbench.ask(question.strip(), documents, lang, parse_history(history))
         except NotReady as exc:
             raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(exc)) from None
+        background.add_task(moderate, user.id, answer.asked or question.strip(), lang, answer)
+        return answer
 
     @app.get("/api/pdf")
     async def pdf(url: str) -> FileResponse:
@@ -168,6 +215,68 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return FileResponse(path, media_type="application/pdf", filename=path.name, content_disposition_type="inline",
                             headers={"Cache-Control": "public, max-age=604800"})
 
+    # ------------------------------------------------------------------ moderation (administrators)
+
+    def account(user_id: int) -> dict[str, object]:
+        u = users.get(user_id)
+        if u is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "no such user")
+        return {"id": u.id, "username": u.username, "name": u.display_name, "email": u.email,
+                "created_at": u.created_at}
+
+    @app.get("/api/admin/overview")
+    def admin_overview(_: Admin) -> dict[str, object]:
+        """Users to review (the rule: settings.flag_threshold flags in flag_window_days, or a high-severity or
+        confirmed flag) and counts."""
+        return {"stats": moderation.stats(), "suspects": moderation.suspects(),
+                "rule": {"threshold": settings.flag_threshold, "window_days": settings.flag_window_days}}
+
+    @app.get("/api/admin/flags")
+    def admin_flags(_: Admin, user_id: int | None = None, status_: Annotated[str | None, Query(alias="status")] = None
+                    ) -> list[dict[str, object]]:
+        return [asdict(f) for f in moderation.flags(user_id, status_)]
+
+    @app.get("/api/admin/users/{user_id}")
+    def admin_user_detail(user_id: int, _: Admin) -> dict[str, object]:
+        return {"account": account(user_id), "flags": [asdict(f) for f in moderation.flags(user_id)],
+                "reports": [asdict(r) for r in moderation.reports() if r.user_id == user_id]}
+
+    @app.patch("/api/admin/flags/{flag_id}")
+    def admin_review(flag_id: int, body: FlagReview, admin: Admin) -> dict[str, object]:
+        flag = moderation.review(flag_id, body.status, admin.username, body.note)
+        if flag is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "no such flag")
+        return asdict(flag)
+
+    @app.post("/api/admin/users/{user_id}/reports", status_code=status.HTTP_201_CREATED)
+    def admin_prepare_report(user_id: int, body: ReportRequest, admin: Admin) -> dict[str, object]:
+        """Prepares a dossier; nothing is sent. An administrator transmits it and records that here."""
+        user = users.get(user_id)
+        if user is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "no such user")
+        if not [f for f in moderation.flags(user_id) if f.status != "dismissed"]:
+            raise HTTPException(status.HTTP_409_CONFLICT, "no flag to report for this user")
+        return asdict(moderation.prepare_report(user, admin.username, body.note))
+
+    @app.get("/api/admin/reports")
+    def admin_reports(_: Admin) -> list[dict[str, object]]:
+        return [asdict(r) for r in moderation.reports()]
+
+    @app.get("/api/admin/reports/{report_id}.txt", response_class=PlainTextResponse)
+    def admin_report_text(report_id: int, _: Admin) -> PlainTextResponse:
+        report = moderation.report(report_id)
+        if report is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "no such report")
+        return PlainTextResponse(report_text(report), headers={
+            "Content-Disposition": f'attachment; filename="mizan-signalement-{report_id}.txt"'})
+
+    @app.patch("/api/admin/reports/{report_id}")
+    def admin_update_report(report_id: int, body: ReportUpdate, _: Admin) -> dict[str, object]:
+        report = moderation.update_report(report_id, body.status, body.reference)
+        if report is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "no such report")
+        return asdict(report)
+
     # ------------------------------------------------------------------ frontend
 
     page = settings.frontend_dir / "mizan-workbench.html"
@@ -175,6 +284,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/", include_in_schema=False)
     def index() -> FileResponse:
         return FileResponse(page)
+
+    @app.get("/admin", include_in_schema=False)
+    def admin_page() -> FileResponse:
+        """The moderation dashboard. The page itself is public; its data needs an administrator's session."""
+        return FileResponse(settings.frontend_dir / "mizan-admin.html")
 
     if settings.frontend_dir.is_dir():
         app.mount("/static", StaticFiles(directory=settings.frontend_dir), name="static")
