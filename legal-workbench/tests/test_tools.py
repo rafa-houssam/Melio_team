@@ -88,7 +88,7 @@ async def test_search_returns_views_and_records_evidence(store, rag) -> None:
                              {"query": "التصديق على المحطات الجوية", "language": "ar", "top_k": 3})
     results = payload["results"]
     assert 0 < len(results) <= 3
-    assert set(results[0]) == {"chunk_id", "citation", "text_title", "kind", "text"}
+    assert set(results[0]) - {"chapter"} == {"chunk_id", "citation", "text_title", "kind", "text"}
     assert set(reg.ctx.evidence) == {r["chunk_id"] for r in results}
 
 

@@ -129,6 +129,13 @@ class Chunk(BaseModel):
         m = _PART_IN_ID.search(self.id)
         return int(m.group(1)) if m else 1
 
+    def chapter(self) -> str | None:
+        """The chapter/section an article sits in (the chunker's heading), e.g. "Chapitre II — Election des membres
+        de l'APN". An article alone often does not say what it applies to; tables use the heading as their label."""
+        if self.kind in ("article", "annex_article") and self.heading:
+            return self.heading
+        return None
+
     def citation(self) -> Citation:
         """Citation built only from metadata. Never from LLM text."""
         if self.text_number:

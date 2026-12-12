@@ -187,6 +187,8 @@ class LLMJudge:
             fits = room > 200
             passage = {"chunk_id": c.id, "citation": c.citation().model_dump(),
                        "text": _cut(c.text, room) if fits else "[omitted: size]"}
+            if chapter := c.chapter():
+                passage["chapter"] = chapter
             if status := c.status_summary():
                 passage["legal_status"] = status
             passages.append(passage)

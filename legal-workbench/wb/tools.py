@@ -97,6 +97,8 @@ def chunk_view(ch: Chunk) -> dict[str, Any]:
         "kind": ch.kind,
         "text": ch.text,
     }
+    if chapter := ch.chapter():
+        view["chapter"] = chapter
     if status := ch.status_summary():
         view["legal_status"] = status
     if instruction_like(ch.text):

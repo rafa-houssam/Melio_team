@@ -59,6 +59,13 @@ def test_annex_article_and_article_with_the_same_number_are_different_units() ->
     assert unit_key("T", "annex_article", "x", "1er", 2) == ("T", "annex_article", "2:1")
 
 
+def test_the_models_see_the_chapter_an_article_sits_in() -> None:
+    heading = "الفصل الثاني — انتخاب أعضاء المجلس الشعبي الوطني"
+    assert chunk_view(chunk(heading=heading))["chapter"] == heading
+    assert "chapter" not in chunk_view(chunk())                                  # no heading: no field
+    assert chunk(kind="table", heading="جدول 1", table=1).chapter() is None       # a table's heading is its label
+
+
 # --------------------------------------------------------------------------- legal status
 
 
