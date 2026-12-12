@@ -34,12 +34,16 @@ class Settings:
     frontend_dir: Path = REPO / "frontend"
     pdf_dir: Path = REPO.parent / "Melio_team-pdfs" / "data"     # <pdf_dir>/{fr,ar}/F2026018.pdf
     pdf_cache: Path = BACKEND / "data" / "pdf-cache"             # issues downloaded from joradp.dz
+    google_client_id: str = ""             # Google sign-in, off when empty
+    google_client_secret: str = ""
+    public_url: str = ""                   # e.g. https://mizan.example; empty: the URL the request came to
     max_files: int = 5
     max_file_mb: int = 20                   # the frontend's limit too
 
     @classmethod
     def from_env(cls) -> Settings:
         _load_dotenv(BACKEND / ".env")
+        _load_dotenv(REPO / "legal-workbench" / ".env")       # shared secrets (LLM keys, Google client)
         env = os.environ.get
         secret = env("MIZAN_JWT_SECRET", "")
         if not secret:
@@ -53,5 +57,8 @@ class Settings:
             workbench_config=Path(env("MIZAN_WB_CONFIG", cls.workbench_config)),
             frontend_dir=Path(env("MIZAN_FRONTEND", cls.frontend_dir)),
             pdf_dir=Path(env("MIZAN_PDF_DIR", cls.pdf_dir)),
+            google_client_id=env("GOOGLE_CLIENT_ID", ""),
+            google_client_secret=env("GOOGLE_CLIENT_SECRET", ""),
+            public_url=env("MIZAN_PUBLIC_URL", "").rstrip("/"),
             pdf_cache=Path(env("MIZAN_PDF_CACHE", cls.pdf_cache)),
         )

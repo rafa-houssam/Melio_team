@@ -24,23 +24,36 @@ class Credentials(BaseModel):
 
 
 class Profile(BaseModel):
-    """`background` is the user's role, chosen at onboarding."""
+    """The onboarding answers. `name`: what the page calls the user. `background` is the user's role."""
 
+    name: str | None = Field(default=None, max_length=40)
     background: Role | None = None
     intents: list[Intent] = []
     domains: list[Domain] = []
 
+    @field_validator("name", mode="before")
+    @classmethod
+    def _name(cls, v: object) -> object:
+        if isinstance(v, str):
+            v = " ".join(v.split())
+            return v or None
+        return v
+
 
 class UserOut(BaseModel):
     username: str
+    name: str | None                     # what the page calls the user; None: not asked yet
+    provider: Literal["password", "google"]
     role: Role | None
     profile: Profile | None              # None until the onboarding is completed or skipped
     created_at: str
 
     @classmethod
     def of(cls, user: User) -> UserOut:
-        profile = Profile(background=user.role, intents=user.intents, domains=user.domains) if user.onboarded else None
-        return cls(username=user.username, role=user.role, profile=profile, created_at=user.created_at)
+        profile = (Profile(name=user.display_name, background=user.role, intents=user.intents, domains=user.domains)
+                   if user.onboarded else None)
+        return cls(username=user.username, name=user.display_name, provider="google" if user.google_sub else "password",
+                   role=user.role, profile=profile, created_at=user.created_at)
 
 
 class Session(BaseModel):

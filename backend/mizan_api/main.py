@@ -12,10 +12,11 @@ from pathlib import Path
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile, status
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.staticfiles import StaticFiles
 
+from mizan_api import google
 from mizan_api.db import User, UsernameTaken, UserStore
 from mizan_api.followup import parse_history
 from mizan_api.pdfs import NotAnIssue, PdfLibrary, Unavailable
@@ -53,6 +54,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(title="Mizan API", version="0.1.0", lifespan=lifespan)
     app.state.settings, app.state.users, app.state.workbench, app.state.pdfs = settings, users, workbench, pdfs
+    app.state.google_transport = None                  # tests replace Google with a mock transport
 
     def session(user: User) -> Session:
         return Session(access_token=make_token(user.id, settings.jwt_secret, settings.token_hours), user=UserOut.of(user))
@@ -73,13 +75,54 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "wrong username or password")
         return session(user)
 
+    # ------------------------------------------------------------------ Google sign-in
+
+    def redirect_uri(request: Request) -> str:
+        base = settings.public_url or str(request.base_url).rstrip("/")
+        return f"{base}/api/auth/google/callback"
+
+    @app.get("/api/auth/providers")
+    def providers() -> dict[str, bool]:
+        """Sign-in methods offered; the page shows the Google button only when it is configured."""
+        return {"password": True, "google": bool(settings.google_client_id and settings.google_client_secret)}
+
+    @app.get("/api/auth/google", include_in_schema=False)
+    def google_start(request: Request) -> RedirectResponse:
+        if not providers()["google"]:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Google sign-in is not configured")
+        url, cookie = google.start(settings.google_client_id, redirect_uri(request), settings.jwt_secret)
+        out = RedirectResponse(url, status.HTTP_302_FOUND)
+        out.set_cookie(google.COOKIE, cookie, max_age=google.COOKIE_MINUTES * 60, httponly=True, samesite="lax",
+                       secure=request.url.scheme == "https", path="/api/auth/google")
+        return out
+
+    @app.get("/api/auth/google/callback", include_in_schema=False)
+    async def google_callback(request: Request, code: str = "", state: str = "", error: str = "") -> RedirectResponse:
+        def back(fragment: str) -> RedirectResponse:
+            out = RedirectResponse("/#" + fragment, status.HTTP_302_FOUND)
+            out.delete_cookie(google.COOKIE, path="/api/auth/google")
+            return out
+
+        if error or not code or not providers()["google"]:
+            return back("google_error=" + ("cancelled" if error == "access_denied" else "failed"))
+        try:
+            verifier = google.check_state(request.cookies.get(google.COOKIE), state, settings.jwt_secret)
+            acc = await google.account(code, verifier, settings.google_client_id, settings.google_client_secret,
+                                       redirect_uri(request), transport=request.app.state.google_transport)
+        except google.GoogleError as exc:
+            log.warning("Google sign-in failed: %s", exc)
+            return back("google_error=failed")
+        user = users.by_google(acc.sub) or users.create_google(
+            acc.sub, acc.email, acc.name, (acc.email or "").split("@")[0] or (acc.name or "user"))
+        return back("google_token=" + session(user).access_token)
+
     @app.get("/api/me")
     def me(user: Me) -> UserOut:
         return UserOut.of(user)
 
     @app.put("/api/profile")
     def save_profile(body: Profile, user: Me) -> UserOut:
-        return UserOut.of(users.save_profile(user.id, body.background, list(body.intents), list(body.domains)))
+        return UserOut.of(users.save_profile(user.id, body.name, body.background, list(body.intents), list(body.domains)))
 
     # ------------------------------------------------------------------ workbench
 

@@ -85,7 +85,7 @@ def test_a_token_signed_with_another_secret_is_refused(client) -> None:
 
 def test_the_onboarding_profile_is_saved_and_returned_with_the_role(client) -> None:
     s = _signup(client)
-    body = {"background": "pro", "intents": ["check", "draft"], "domains": ["work"]}
+    body = {"name": "Amina", "background": "pro", "intents": ["check", "draft"], "domains": ["work"]}
     r = client.put("/api/profile", json=body, headers=_auth(s))
     assert r.status_code == 200 and r.json()["role"] == "pro" and r.json()["profile"] == body
     me = client.get("/api/me", headers=_auth(s)).json()
@@ -97,7 +97,7 @@ def test_the_onboarding_profile_is_saved_and_returned_with_the_role(client) -> N
 def test_a_skipped_onboarding_is_remembered(client) -> None:
     s = _signup(client)
     r = client.put("/api/profile", json={}, headers=_auth(s))
-    assert r.json()["profile"] == {"background": None, "intents": [], "domains": []} and r.json()["role"] is None
+    assert r.json()["profile"] == {"name": None, "background": None, "intents": [], "domains": []} and r.json()["role"] is None
 
 
 def test_unknown_profile_options_are_refused(client) -> None:
@@ -160,9 +160,10 @@ def test_citations_are_paired_with_their_first_passage_or_left_unlinked() -> Non
     assert all(c.page_url is None for c in with_sources(answer).citations)
 
 
-def test_the_page_has_no_google_sign_in_and_calls_the_api(client) -> None:
+def test_the_page_signs_in_through_the_api_only(client) -> None:
     page = client.get("/").text
-    assert "googleBtn" not in page and "signInWithGoogle" not in page
+    assert "signInWithGoogle" not in page and "'/api/auth/google'" in page        # no demo sign-in left
+    assert "GOOGLE_CLIENT_SECRET" not in page
     assert all(path in page for path in ("'/api/auth/'", "'/api/profile'", "'/api/workbench'", "'/api/me'"))
 
 

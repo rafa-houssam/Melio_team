@@ -22,19 +22,34 @@ says `ready`). `MIZAN_WORKBENCH=mock` starts at once with canned answers from th
 | --- | --- | --- | --- |
 | POST | `/api/auth/signup` | – | `{username, password}` → `{access_token, token_type, user}` (201; 409 if taken) |
 | POST | `/api/auth/login` | – | `{username, password}` → same (401 if wrong) |
+| GET | `/api/auth/providers` | – | → `{password, google}`: sign-in methods offered |
+| GET | `/api/auth/google` | – | redirects to Google; back at `/api/auth/google/callback`, then `/#google_token=…` |
 | GET | `/api/me` | Bearer | → `user` |
-| PUT | `/api/profile` | Bearer | `{background, intents[], domains[]}` → `user` |
+| PUT | `/api/profile` | Bearer | `{name, background, intents[], domains[]}` → `user` (no `name`: kept) |
 | POST | `/api/workbench` | Bearer | multipart `question`, `lang` (fr/ar), `files` (PDF/DOCX, ≤ 5, ≤ 20 MB) → `{answer, refused, citations[], passages[]}` |
 | GET | `/api/health` | – | → `{ok, workbench}` |
 | GET | `/api/pdf?url=` | – | a Journal Officiel issue (joradp.dz URL) → the PDF, same-origin |
 
-`user` is `{username, role, profile, created_at}`. The role is the onboarding *background*
+`user` is `{username, name, provider, role, profile, created_at}`; `name` is what the page calls the user,
+asked as the first onboarding step (a Google account starts with its first name). The role is the onboarding *background*
 (`pro | student | business | citizen`); `profile` is `null` until the onboarding is completed or skipped,
 which is when the page asks it.
 
 A question with documents attached is a document check (the `instruction` + `document` task of the
 competition); a question alone is a question task. Each citation carries `page_url`, the Journal Officiel
 issue on joradp.dz, for the page's source viewer.
+
+## Google sign-in
+
+Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` (read from `backend/.env` or `legal-workbench/.env`); the
+button appears when both are set. In the Google Cloud console, the OAuth client (type *Web application*) must
+list this **authorized redirect URI**, exactly:
+
+    http://localhost:8000/api/auth/google/callback
+
+(and the deployed one, e.g. `https://<domain>/api/auth/google/callback`; behind a proxy set `MIZAN_PUBLIC_URL`).
+The flow runs on the server (authorization code + PKCE): the client secret never reaches the browser. A Google
+account gets its own user, linked by its Google id; it has no password.
 
 ## Notes
 
