@@ -28,6 +28,7 @@ Before the first run, once: [Setup](#setup).
 | Folder | What it is | README |
 | --- | --- | --- |
 | `run`, `run.cmd` | The challenge's run command | |
+| `knowledge_base/` | The built knowledge base + search index, in parts; `setup_kb.py` installs it into `rag/out/` | [SETUP.md](SETUP.md) |
 | `collection/` | Downloads the gazette from www.joradp.dz | [collection/README.md](collection/README.md) |
 | `rag/` | Parses the gazette into passages (one article each), indexes them, searches them | [rag/README.md](rag/README.md) |
 | `legal-workbench/` | The agentic workflow: Executor agent, tools, Judge, the `run` CLI, tests, dev sets | [legal-workbench/README.md](legal-workbench/README.md) |
@@ -46,6 +47,10 @@ question / document / brief
 ```
 
 ## Setup
+
+**Step-by-step guide: [SETUP.md](SETUP.md).** The knowledge base and the search index are in the repository
+(`knowledge_base/`, installed with `python knowledge_base/setup_kb.py`), so nothing has to be rebuilt.
+
 
 Python 3.11+ (we use 3.12). An NVIDIA GPU only matters to build the search index; searching runs on a CPU.
 
