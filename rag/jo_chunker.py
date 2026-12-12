@@ -34,6 +34,28 @@ def clean(t: str) -> str:
     return re.sub(r"\s+", " ", t).strip()
 
 
+DIGITS = re.compile(r"\d+")
+
+
+def digits_reversed(lines, year):
+    """True for an issue whose text layer stores every number backwards. The Arabic issues of 2020 to
+    mid-2024 print 'سنة ٠2٠2' for 2020 and 'رقم ٠2–٥3٤' for 20-435 while their letters are in order.
+    Such an issue shows its own year (from the file name, or the year before for December texts)
+    mostly reversed."""
+    if not year:
+        return False
+    text = " ".join(lines).translate(AR_IND)
+    count = lambda y: len(re.findall(rf"(?<!\d){y}(?!\d)", text))
+    years = (str(year), str(year - 1))
+    forward, backward = sum(count(y) for y in years), sum(count(y[::-1]) for y in years)
+    return backward >= 3 and backward > 2 * forward
+
+
+def unreverse_digits(t: str) -> str:
+    """Each run of digits read the right way round; the order of the runs is kept (20-435 stays 20-435)."""
+    return DIGITS.sub(lambda m: m.group(0)[::-1], t)
+
+
 def reverse_visual(s: str) -> str:
     """Reverse a run stored in visual order, keeping each letter with its marks."""
     clusters = []
@@ -50,6 +72,8 @@ class Orientation:
     stored in visual order, so they come out reversed: 'ةدالما 8' for 'المادة 8'.
     We learn the issue's vocabulary, then flip a line when its words are more
     common read backwards than forwards."""
+
+    digits_reversed = False        # set per issue by parse(): see digits_reversed()
 
     def __init__(self, lines):
         # Vocabulary built only from pieces the spelling rules are sure about,
@@ -193,7 +217,8 @@ def logical_line(spans, orient, rtl):
         if v is None:
             v = line_vote
         out.append(nfkc(reverse_visual(s)) if v else nfkc(s))
-    return clean("".join(out))
+    line = clean("".join(out))
+    return unreverse_digits(line) if orient.digits_reversed else line
 
 
 def nfkc(s):
@@ -202,7 +227,8 @@ def nfkc(s):
 
 def orient_text(raw, orient):
     """Same as logical_line for a single string (table cells)."""
-    return clean(nfkc(reverse_visual(raw)) if orient.vote(nfkc(raw)) else nfkc(raw))
+    text = clean(nfkc(reverse_visual(raw)) if orient.vote(nfkc(raw)) else nfkc(raw))
+    return unreverse_digits(text) if orient.digits_reversed else text
 
 
 def is_data_table(tab):
@@ -345,7 +371,10 @@ def parse(pdf_path, lang, file_year=None):
     p, rtl = P[lang], P[lang]["rtl"]
     doc = pymupdf.open(pdf_path)
     # pass 1: vocabulary of the issue, for the orientation test
-    orient = Orientation([nfkc("".join(sp)) for page in doc for _, _, sp, _ in raw_lines(page, rtl)]) if rtl else None
+    raw = [nfkc("".join(sp)) for page in doc for _, _, sp, _ in raw_lines(page, rtl)]
+    orient = Orientation(raw) if rtl else None
+    if orient:
+        orient.digits_reversed = digits_reversed(raw, file_year)
     first = " ".join(logical_line(sp, orient, rtl) for _, _, sp, _ in raw_lines(doc[0], rtl))
     info = dict(date=issue_date(first, lang, file_year), toc=[], tables_found=0)
     texts, cur, mode = [], None, None
