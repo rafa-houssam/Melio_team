@@ -1,0 +1,53 @@
+"""Settings, read once from the environment (and backend/.env). All names start with MIZAN_."""
+
+from __future__ import annotations
+
+import logging
+import os
+import secrets
+from dataclasses import dataclass
+from pathlib import Path
+
+BACKEND = Path(__file__).resolve().parents[1]
+REPO = BACKEND.parent
+log = logging.getLogger(__name__)
+
+
+def _load_dotenv(path: Path) -> None:
+    """KEY=VALUE lines; a variable already set in the environment wins."""
+    if not path.is_file():
+        return
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            key, value = line.split("=", 1)
+            os.environ.setdefault(key.strip(), value.strip())
+
+
+@dataclass(frozen=True)
+class Settings:
+    jwt_secret: str
+    token_hours: float = 12.0
+    db_path: Path = BACKEND / "data" / "mizan.db"
+    workbench_mode: str = "real"            # real: the competition pipeline | mock: canned answers (tests, demos)
+    workbench_config: Path = REPO / "legal-workbench" / "config" / "competition.yaml"
+    frontend_dir: Path = REPO / "frontend"
+    max_files: int = 5
+    max_file_mb: int = 20                   # the frontend's limit too
+
+    @classmethod
+    def from_env(cls) -> Settings:
+        _load_dotenv(BACKEND / ".env")
+        env = os.environ.get
+        secret = env("MIZAN_JWT_SECRET", "")
+        if not secret:
+            secret = secrets.token_urlsafe(48)
+            log.warning("MIZAN_JWT_SECRET is not set: using a random secret, sessions end when the server restarts")
+        return cls(
+            jwt_secret=secret,
+            token_hours=float(env("MIZAN_TOKEN_HOURS", cls.token_hours)),
+            db_path=Path(env("MIZAN_DB", cls.db_path)),
+            workbench_mode=env("MIZAN_WORKBENCH", cls.workbench_mode),
+            workbench_config=Path(env("MIZAN_WB_CONFIG", cls.workbench_config)),
+            frontend_dir=Path(env("MIZAN_FRONTEND", cls.frontend_dir)),
+        )

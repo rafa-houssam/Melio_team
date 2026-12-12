@@ -1,0 +1,110 @@
+"""The legal workbench behind /api/workbench.
+
+A request becomes a one-task file in a temporary folder, with the uploaded documents next to it, and goes
+through wb.runner.run_all: the same pipeline as a competition run (guardrails, Executor, Judge, output
+checks). The pipeline is loaded once, at startup.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import re
+import sys
+import tempfile
+from pathlib import Path
+from typing import Any
+
+from mizan_api.schemas import SourceCitation, WorkbenchAnswer
+from mizan_api.settings import REPO
+
+sys.path.insert(0, str(REPO / "legal-workbench"))
+
+log = logging.getLogger(__name__)
+
+DOCUMENT_TYPES = (".pdf", ".docx")
+DEFAULT_CHECK = {"fr": "Vérifiez ce document au regard de la législation algérienne.",
+                 "ar": "تحقق من مطابقة هذه الوثيقة للتشريع الجزائري."}
+_PASSAGE = re.compile(r"^(JO-(FR|AR)-(\d{4})-(\d{3})-T\d+)(?:-(.+?))?(?:-P\d+)?$")
+
+
+class NotReady(Exception):
+    pass
+
+
+class Workbench:
+    def __init__(self, mode: str, config_path: Path) -> None:
+        self.mode, self.config_path = mode, config_path
+        self.cfg: dict[str, Any] | None = None
+        self.deps: Any = None
+        self.error: str | None = None
+
+    @property
+    def ready(self) -> bool:
+        return self.deps is not None
+
+    async def start(self) -> None:
+        """Loads the pipeline (the real one reads the collection: about 30 s). A failure is kept, not raised."""
+        try:
+            from wb.config import load_config
+            from wb.runner import mock_deps, real_deps
+
+            self.cfg = load_config(str(self.config_path))
+            self.deps = (mock_deps(self.cfg) if self.mode == "mock"
+                         else await asyncio.to_thread(real_deps, self.cfg))
+            log.info("workbench ready (%s)", self.mode)
+        except Exception as exc:                        # the API still serves accounts without it
+            self.error = f"{type(exc).__name__}: {exc}"
+            log.exception("workbench failed to start")
+
+    async def ask(self, question: str, files: list[tuple[str, bytes]], lang: str) -> WorkbenchAnswer:
+        if not self.ready:
+            raise NotReady(self.error or "the workbench is still loading")
+        from wb.runner import run_all
+
+        with tempfile.TemporaryDirectory(prefix="mizan-") as tmp:
+            folder = Path(tmp)
+            names = []
+            for i, (name, data) in enumerate(files, start=1):
+                stored = f"document{i}{Path(name).suffix.lower()}"     # never the client's file name
+                (folder / stored).write_bytes(data)
+                names.append(stored)
+            entry: dict[str, Any] = {"id": "web"}
+            if names:
+                entry["instruction"] = question or DEFAULT_CHECK.get(lang, DEFAULT_CHECK["fr"])
+                entry["document"] = names[0] if len(names) == 1 else names
+            else:
+                entry["question"] = question
+            (folder / "tasks.json").write_text(json.dumps([entry], ensure_ascii=False), encoding="utf-8")
+            await run_all(str(folder / "tasks.json"), str(folder / "answers.json"), deps=self.deps, cfg=self.cfg)
+            answer = json.loads((folder / "answers.json").read_text(encoding="utf-8"))[0]
+        return with_sources(answer)
+
+
+def pdf_url(passage_id: str) -> str | None:
+    """The Journal Officiel issue a passage comes from, on joradp.dz."""
+    m = _PASSAGE.match(passage_id)
+    if not m:
+        return None
+    lang, year, number = m.group(2), m.group(3), m.group(4)
+    folder, letter = ("jo-francais", "F") if lang == "FR" else ("jo-arabe", "A")
+    return f"https://www.joradp.dz/FTP/{folder}/{year}/{letter}{year}{number}.pdf"
+
+
+def with_sources(answer: dict[str, Any]) -> WorkbenchAnswer:
+    """Pairs each citation with its first passage. Citations are built from the passages in order, one per
+    text and article (wb.citations), so the units of the passages, in order, line up with them; when they
+    do not (tables, annexes), citations are returned without links."""
+    units: dict[tuple[str, str], str] = {}
+    for pid in answer["passages"]:
+        m = _PASSAGE.match(pid)
+        if m:
+            units.setdefault((m.group(1), m.group(5) or ""), pid)
+    first = list(units.values())
+    linked = len(first) == len(answer["citations"])
+    citations = [SourceCitation(**c, passage_id=first[i] if linked else None,
+                                page_url=pdf_url(first[i]) if linked else None)
+                 for i, c in enumerate(answer["citations"])]
+    return WorkbenchAnswer(answer=answer["answer"], refused=answer["refused"], citations=citations,
+                           passages=answer["passages"])
