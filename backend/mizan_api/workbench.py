@@ -51,7 +51,7 @@ TONES = {
 DRAFT_ASK = re.compile(r"\br[ée]dig|\b[ée]cri[srv]|\bpr[ée]pare|\b[ée]tabli[rs]|\bdraft|\bwrite\b|\bmod[èe]le de|"
                        r"اكتب|أكتب|حرر|حرّر|صياغة|صغ لي|أعد لي|إعداد|نموذج", re.IGNORECASE)
 DRAFT_DOC = re.compile(r"r[èe]glement|contrat|politique|charte|convention|statuts|lettre|note de service|courrier|"
-                       r"proc[ée]dure|policy|contract|rules|نظام|عقد|لائحة|ميثاق|مذكرة|اتفاقية|رسالة|طلب", re.IGNORECASE)
+                       r"proc[ée]dure|demande|requ[êe]te|note d|policy|contract|rules|نظام|عقد|لائحة|ميثاق|مذكرة|اتفاقية|رسالة|طلب", re.IGNORECASE)
 DRAFT_LINE = ("This request asks you to WRITE a document. Refusing is not allowed here, even if no retrieved text gives a "
               "model or lists its contents: deliver the complete document now (title, then its articles), cite a passage "
               "only where a clause rests on one, write every other clause as a proposal, and turn any of the user's wishes "
