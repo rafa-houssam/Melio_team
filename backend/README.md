@@ -67,3 +67,11 @@ account gets its own user, linked by its Google id; it has no password.
 ```
 ../legal-workbench/.venv/Scripts/python -m pytest -q
 ```
+
+## Moderation (`/admin`)
+
+After each answer, the fast model checks the question: a request for help to commit, prepare or hide an
+offence is flagged (questions about the law are not). A user with `MIZAN_FLAG_THRESHOLD` flags in
+`MIZAN_FLAG_WINDOW_DAYS`, or one serious or confirmed flag, is listed on `/admin`. Administrators are the
+accounts named in `MIZAN_ADMINS` (they sign in as usual; the menu then shows "Modération"). They confirm or
+dismiss each flag, prepare a dossier, download it and record its transmission. Nothing is sent automatically.
